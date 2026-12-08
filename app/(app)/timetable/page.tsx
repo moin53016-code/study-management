@@ -47,9 +47,7 @@ import {
   formatTimeDisplay,
 } from "@/lib/dates/timezone";
 
-import type {
-  RejectedOcrSlot,
-} from "@/lib/ocr/provider";
+import type { RejectedOcrSlot } from "@/lib/ocr/provider";
 
 const DAYS = [
   { value: 1, short: "Mon", label: "Monday" },
@@ -58,7 +56,6 @@ const DAYS = [
   { value: 4, short: "Thu", label: "Thursday" },
   { value: 5, short: "Fri", label: "Friday" },
   { value: 6, short: "Sat", label: "Saturday" },
-  { value: 0, short: "Sun", label: "Sunday" },
 ];
 
 const COLORS = [
@@ -74,6 +71,10 @@ type ImportedSlot = SlotCandidate & {
   uncertain?: boolean;
   note?: string | null;
 };
+
+function isTeachingDay(day: number): boolean {
+  return Number.isInteger(day) && day >= 1 && day <= 6;
+}
 
 function createEmptySlot(index = 0): ImportedSlot {
   return {
@@ -105,10 +106,9 @@ function RejectedSlotsWarning({
       } correction`}
     >
       <p className="text-xs leading-relaxed">
-        These classes were not imported because their
-        extracted details were invalid. Compare them
-        with the original image and add the missing
-        classes manually before saving.
+        These classes were not imported because their extracted
+        details were invalid. Compare them with the original
+        image and add or correct missing classes before saving.
       </p>
 
       {slots.length > 0 && (
@@ -154,8 +154,12 @@ export default function TimetablePage() {
 
   const timeFmt = profile?.timeFormat ?? "12h";
 
+  // On the hidden weekly off day, select Monday.
   const [selectedDay, setSelectedDay] =
-    React.useState<number>(() => new Date().getDay());
+    React.useState<number>(() => {
+      const day = new Date().getDay();
+      return isTeachingDay(day) ? day : 1;
+    });
 
   const [chosenVersionId, setSelectedVersionId] =
     React.useState("");
@@ -166,16 +170,11 @@ export default function TimetablePage() {
     ? chosenVersionId
     : timetableVersions[0]?.id ?? "";
 
-  // Timetable editor state
+  // Timetable editor
 
-  const [editorOpen, setEditorOpen] =
-    React.useState(false);
-
-  const [effectiveFrom, setEffectiveFrom] =
-    React.useState("");
-
-  const [versionLabel, setVersionLabel] =
-    React.useState("");
+  const [editorOpen, setEditorOpen] = React.useState(false);
+  const [effectiveFrom, setEffectiveFrom] = React.useState("");
+  const [versionLabel, setVersionLabel] = React.useState("");
 
   const [draftSlots, setDraftSlots] =
     React.useState<ImportedSlot[]>([]);
@@ -193,9 +192,7 @@ export default function TimetablePage() {
   const [editorError, setEditorError] =
     React.useState<string | null>(null);
 
-  const [saving, setSaving] =
-    React.useState(false);
-
+  const [saving, setSaving] = React.useState(false);
   const saveInFlight = React.useRef(false);
 
   const [editorInvalidCount, setEditorInvalidCount] =
@@ -207,10 +204,9 @@ export default function TimetablePage() {
   const [confirmedOcrReview, setConfirmedOcrReview] =
     React.useState(false);
 
-  // Image import state
+  // Image import
 
-  const [importOpen, setImportOpen] =
-    React.useState(false);
+  const [importOpen, setImportOpen] = React.useState(false);
 
   const [previewUrl, setPreviewUrl] =
     React.useState<string | null>(null);
@@ -218,14 +214,12 @@ export default function TimetablePage() {
   const [selectedFile, setSelectedFile] =
     React.useState<File | null>(null);
 
-  const [courseLabel, setCourseLabel] =
-    React.useState("");
+  const [courseLabel, setCourseLabel] = React.useState("");
 
   const [importedCourseLabel, setImportedCourseLabel] =
     React.useState("");
 
-  const [extracting, setExtracting] =
-    React.useState(false);
+  const [extracting, setExtracting] = React.useState(false);
 
   const [importMessage, setImportMessage] =
     React.useState<string | null>(null);
@@ -239,11 +233,9 @@ export default function TimetablePage() {
   const [batchesDetected, setBatchesDetected] =
     React.useState<string[]>([]);
 
-  const [selectedBatch, setSelectedBatch] =
-    React.useState("");
+  const [selectedBatch, setSelectedBatch] = React.useState("");
 
-  const [invalidCount, setInvalidCount] =
-    React.useState(0);
+  const [invalidCount, setInvalidCount] = React.useState(0);
 
   const [rejectedSlots, setRejectedSlots] =
     React.useState<RejectedOcrSlot[]>([]);
@@ -252,36 +244,27 @@ export default function TimetablePage() {
 
   React.useEffect(() => {
     return () => {
-      if (previewUrl) {
-        URL.revokeObjectURL(previewUrl);
-      }
+      if (previewUrl) URL.revokeObjectURL(previewUrl);
     };
   }, [previewUrl]);
 
   if (!activeSemester) {
     return (
       <div className="space-y-4">
-        <h1 className="text-2xl font-semibold">
-          Timetable
-        </h1>
+        <h1 className="text-2xl font-semibold">Timetable</h1>
 
         <Card>
-          <CardContent className="py-10 text-center space-y-3">
+          <CardContent className="py-8 text-center space-y-3">
             <CalendarDays className="mx-auto h-9 w-9 text-indigo-600" />
 
-            <p className="font-medium">
-              No active semester
-            </p>
+            <p className="font-medium">No active semester</p>
 
             <p className="text-sm text-slate-500">
-              Start a semester before creating a
-              weekly timetable.
+              Start a semester to create your timetable.
             </p>
 
             <Link href="/semesters">
-              <Button size="sm">
-                Go to Semesters
-              </Button>
+              <Button size="sm">Go to Semesters</Button>
             </Link>
           </CardContent>
         </Card>
@@ -296,25 +279,34 @@ export default function TimetablePage() {
     timetableVersions[0] ??
     null;
 
-  const visibleSlots = activeVersion
+  // Keep every existing slot for version preservation.
+  const versionSlots = activeVersion
     ? weeklySlots.filter(
-        (slot) =>
-          slot.timetableVersionId === activeVersion.id
+        (slot) => slot.timetableVersionId === activeVersion.id
       )
     : [];
 
-  const draftWarnings =
-    analyzeTimetableSlots(draftSlots);
+  // Only Monday-Saturday are displayed.
+  const visibleSlots = versionSlots.filter(
+    (slot) => isTeachingDay(slot.dayOfWeek)
+  );
 
-  const filteredImportedSlots =
-    selectedBatch === ""
-      ? extractedSlots
-      : extractedSlots.filter(
-          (slot) =>
-            !slot.batchSection ||
-            slot.batchSection.trim().toLowerCase() ===
-              selectedBatch.toLowerCase()
-        );
+  const visibleDraftCount = draftSlots.filter(
+    (slot) => isTeachingDay(slot.dayOfWeek)
+  ).length;
+
+  const draftWarnings = analyzeTimetableSlots(draftSlots);
+
+  const filteredImportedSlots = extractedSlots.filter(
+    (slot) =>
+      isTeachingDay(slot.dayOfWeek) &&
+      (
+        selectedBatch === "" ||
+        !slot.batchSection ||
+        slot.batchSection.trim().toLowerCase() ===
+          selectedBatch.toLowerCase()
+      )
+  );
 
   const needsOcrReview =
     editorInvalidCount > 0 ||
@@ -324,13 +316,28 @@ export default function TimetablePage() {
     if (!activeSemester) return "";
 
     const date =
-      visibleSlots.length === 0
+      versionSlots.length === 0
         ? activeSemester.startDate
         : new Date().toISOString().slice(0, 10);
 
     return date < activeSemester.startDate
       ? activeSemester.startDate
       : date;
+  }
+
+  function toDraftSlot(
+    slot: (typeof versionSlots)[number]
+  ): ImportedSlot {
+    return {
+      subjectName: slot.subjectNameSnapshot,
+      dayOfWeek: slot.dayOfWeek,
+      startTime: slot.startTime,
+      endTime: slot.endTime,
+      room: slot.room ?? "",
+      classType: slot.classType,
+      batchSection: slot.batchSection ?? "",
+      color: slot.color,
+    };
   }
 
   function clearExtractionResults() {
@@ -352,8 +359,7 @@ export default function TimetablePage() {
     setPreviewUrl(null);
 
     setCourseLabel(
-      (previous) =>
-        previous || profile?.course?.trim() || ""
+      (previous) => previous || profile?.course?.trim() || ""
     );
 
     setImportOpen(true);
@@ -384,27 +390,27 @@ export default function TimetablePage() {
     setEffectiveFrom(getDefaultEffectiveDate());
 
     setVersionLabel(
-      visibleSlots.length === 0
+      versionSlots.length === 0
         ? "Initial timetable"
         : "Updated timetable"
     );
 
-    setDraftSlots(
-      visibleSlots.length > 0
-        ? visibleSlots.map((slot) => ({
-            subjectName: slot.subjectNameSnapshot,
-            dayOfWeek: slot.dayOfWeek,
-            startTime: slot.startTime,
-            endTime: slot.endTime,
-            room: slot.room ?? "",
-            classType: slot.classType,
-            batchSection: slot.batchSection ?? "",
-            color: slot.color,
-          }))
-        : [createEmptySlot()]
-    );
+    const existing = versionSlots.map(toDraftSlot);
 
+    // Retain hidden existing slots without exposing their
+    // day as a selectable option in the editor.
+    if (!existing.some((slot) => isTeachingDay(slot.dayOfWeek))) {
+      existing.push(createEmptySlot(existing.length));
+    }
+
+    setDraftSlots(existing);
     setEditorOpen(true);
+  }
+
+  function resetSlotConfirmations() {
+    setConfirmedOcrReview(false);
+    setConfirmReconcile(false);
+    setReconciliationPreview(null);
   }
 
   function updateDraftSlot(
@@ -413,25 +419,24 @@ export default function TimetablePage() {
   ) {
     setDraftSlots((previous) =>
       previous.map((slot, i) =>
-        i === index
+        i === index && isTeachingDay(slot.dayOfWeek)
           ? { ...slot, ...changes }
           : slot
       )
     );
 
-    setConfirmedOcrReview(false);
-    setConfirmReconcile(false);
-    setReconciliationPreview(null);
+    resetSlotConfirmations();
   }
 
   function removeDraftSlot(index: number) {
     setDraftSlots((previous) =>
-      previous.filter((_, i) => i !== index)
+      previous.filter(
+        (slot, i) =>
+          i !== index || !isTeachingDay(slot.dayOfWeek)
+      )
     );
 
-    setConfirmedOcrReview(false);
-    setConfirmReconcile(false);
-    setReconciliationPreview(null);
+    resetSlotConfirmations();
   }
 
   function addDraftSlot() {
@@ -440,52 +445,40 @@ export default function TimetablePage() {
       createEmptySlot(previous.length),
     ]);
 
-    setConfirmedOcrReview(false);
-    setConfirmReconcile(false);
-    setReconciliationPreview(null);
+    resetSlotConfirmations();
   }
 
-  async function saveTimetable(
-    event: React.FormEvent
-  ) {
+  async function saveTimetable(event: React.FormEvent) {
     event.preventDefault();
 
-    if (!activeSemester || saveInFlight.current) {
-      return;
-    }
+    if (!activeSemester || saveInFlight.current) return;
 
     setEditorError(null);
 
     if (!isOnline) {
       setEditorError(
-        "Saving or updating a timetable version requires an internet connection."
+        "Saving a timetable requires an internet connection."
       );
       return;
     }
 
     if (needsOcrReview && !confirmedOcrReview) {
       setEditorError(
-        "Review the extracted timetable and confirm that the missing or uncertain classes have been checked."
+        "Review the missing or uncertain classes before saving."
       );
       return;
     }
 
-    if (draftSlots.length === 0) {
-      setEditorError(
-        "Add at least one class before saving."
-      );
+    if (visibleDraftCount === 0) {
+      setEditorError("Add at least one class before saving.");
       return;
     }
 
     const invalidSlot = draftSlots.find(
       (slot) =>
         !slot.subjectName.trim() ||
-        !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(
-          slot.startTime
-        ) ||
-        !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(
-          slot.endTime
-        ) ||
+        !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(slot.startTime) ||
+        !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(slot.endTime) ||
         slot.endTime <= slot.startTime
     );
 
@@ -493,7 +486,7 @@ export default function TimetablePage() {
       setEditorError(
         `Check the subject and time range for ${
           invalidSlot.subjectName || "the incomplete class"
-        }. The end time must be after the start time.`
+        }. End time must be after start time.`
       );
       return;
     }
@@ -502,44 +495,35 @@ export default function TimetablePage() {
     setSaving(true);
 
     try {
-      const res = await accountFetch(
-        "/api/timetable",
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            semesterId: activeSemester.id,
-            effectiveFrom,
-            label: versionLabel.trim() || undefined,
+      const res = await accountFetch("/api/timetable", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          semesterId: activeSemester.id,
+          effectiveFrom,
+          label: versionLabel.trim() || undefined,
 
-            // Save only application timetable fields.
-            // OCR uncertainty metadata is not persisted.
-            slots: draftSlots.map((slot) => ({
-              subjectName: slot.subjectName.trim(),
-              dayOfWeek: slot.dayOfWeek,
-              startTime: slot.startTime,
-              endTime: slot.endTime,
-              room: slot.room?.trim() || null,
-              classType: slot.classType,
-              batchSection:
-                slot.batchSection?.trim() || null,
-              color: slot.color,
-            })),
+          // All existing hidden slots remain in this payload.
+          slots: draftSlots.map((slot) => ({
+            subjectName: slot.subjectName.trim(),
+            dayOfWeek: slot.dayOfWeek,
+            startTime: slot.startTime,
+            endTime: slot.endTime,
+            room: slot.room?.trim() || null,
+            classType: slot.classType,
+            batchSection: slot.batchSection?.trim() || null,
+            color: slot.color,
+          })),
 
-            confirmHistoricalReconciliation:
-              confirmReconcile,
-          }),
-        }
-      );
+          confirmHistoricalReconciliation: confirmReconcile,
+        }),
+      });
 
       const json = await res.json();
 
       if (
         res.status === 409 &&
-        json.code ===
-          "TIMETABLE_RECONCILIATION_REQUIRED"
+        json.code === "TIMETABLE_RECONCILIATION_REQUIRED"
       ) {
         setReconciliationPreview(json.details);
         setEditorError(json.error);
@@ -547,9 +531,7 @@ export default function TimetablePage() {
       }
 
       if (!res.ok) {
-        setEditorError(
-          json.error ?? "Failed to save timetable"
-        );
+        setEditorError(json.error ?? "Failed to save timetable");
         return;
       }
 
@@ -578,9 +560,7 @@ export default function TimetablePage() {
     if (extractInFlight.current) return;
 
     if (!selectedFile) {
-      setImportError(
-        "Please select a timetable image."
-      );
+      setImportError("Please select a timetable image.");
       return;
     }
 
@@ -599,14 +579,11 @@ export default function TimetablePage() {
     }
 
     if (selectedFile.size > 5 * 1024 * 1024) {
-      setImportError(
-        "Image must be 5 MB or smaller."
-      );
+      setImportError("Image must be 5 MB or smaller.");
       return;
     }
 
     clearExtractionResults();
-
     extractInFlight.current = true;
     setExtracting(true);
 
@@ -647,7 +624,7 @@ export default function TimetablePage() {
         return;
       }
 
-      const mapped: ImportedSlot[] = json.slots.map(
+      const allMapped: ImportedSlot[] = json.slots.map(
         (
           slot: Omit<ImportedSlot, "color">,
           index: number
@@ -657,52 +634,76 @@ export default function TimetablePage() {
         })
       );
 
-      const discarded = Number(
-        json.discardedCount ?? 0
+      // The import interface accepts Monday-Saturday only.
+      // Newly extracted non-teaching-day entries are excluded.
+      const mapped = allMapped.filter(
+        (slot) => isTeachingDay(slot.dayOfWeek)
       );
 
-      const rejected: RejectedOcrSlot[] =
+      const ignoredDayCount = allMapped.length - mapped.length;
+
+      if (mapped.length === 0) {
+        setImportError(
+          "No Monday-Saturday classes were found for this course."
+        );
+        return;
+      }
+
+      const allRejected: RejectedOcrSlot[] =
         Array.isArray(json.rejectedSlots)
           ? json.rejectedSlots
           : [];
 
-      const reportedInvalid = Number(
-        json.invalidCount ?? 0
+      const rejected = allRejected.filter(
+        (slot) =>
+          slot.dayOfWeek === null ||
+          isTeachingDay(slot.dayOfWeek)
       );
+
+      const hiddenRejectedCount =
+        allRejected.length - rejected.length;
+
+      const reportedInvalid = Number(json.invalidCount ?? 0);
 
       const invalid = Math.max(
         Number.isInteger(reportedInvalid) &&
           reportedInvalid >= 0
-          ? reportedInvalid
+          ? reportedInvalid - hiddenRejectedCount
           : 0,
-        rejected.length
+        rejected.length,
+        0
+      );
+
+      const discarded = Number(json.discardedCount ?? 0);
+
+      const detectedBatches = Array.from(
+        new Set(
+          mapped
+            .map((slot) => slot.batchSection?.trim() ?? "")
+            .filter(Boolean)
+        )
       );
 
       setExtractedSlots(mapped);
       setImportedCourseLabel(json.courseLabel);
-
-      setBatchesDetected(
-        Array.isArray(json.batchesDetected)
-          ? json.batchesDetected
-          : []
-      );
-
+      setBatchesDetected(detectedBatches);
       setSelectedBatch("");
       setInvalidCount(invalid);
       setRejectedSlots(rejected);
 
       setImportMessage(
         `Extracted ${mapped.length} valid classes for ${json.courseLabel}.` +
-          (
-            discarded > 0
-              ? ` Excluded ${discarded} duplicate or non-matching entries.`
-              : ""
-          ) +
-          (
-            invalid > 0
-              ? ` ${invalid} classes need manual correction.`
-              : " Review all subjects and timings before saving."
-          )
+          (discarded > 0
+            ? ` Excluded ${discarded} duplicate or non-matching entries.`
+            : "") +
+          (ignoredDayCount + hiddenRejectedCount > 0
+            ? ` Excluded ${
+                ignoredDayCount + hiddenRejectedCount
+              } entries outside the teaching days.`
+            : "") +
+          (invalid > 0
+            ? ` ${invalid} classes need manual correction.`
+            : " Review subjects and timings before saving.")
       );
     } catch (error) {
       setImportError(
@@ -726,28 +727,32 @@ export default function TimetablePage() {
     }
 
     if (filteredImportedSlots.length === 0) {
-      setImportError(
-        "No classes match the selected batch."
-      );
+      setImportError("No classes match the selected batch.");
       return;
     }
 
     resetEditorReview();
 
-    setDraftSlots(
-      filteredImportedSlots.map((slot) => ({
-        subjectName: slot.subjectName,
-        dayOfWeek: slot.dayOfWeek,
-        startTime: slot.startTime,
-        endTime: slot.endTime,
-        room: slot.room ?? "",
-        classType: slot.classType,
-        batchSection: slot.batchSection ?? "",
-        color: slot.color,
-        uncertain: slot.uncertain,
-        note: slot.note,
-      }))
-    );
+    const imported = filteredImportedSlots.map((slot) => ({
+      subjectName: slot.subjectName,
+      dayOfWeek: slot.dayOfWeek,
+      startTime: slot.startTime,
+      endTime: slot.endTime,
+      room: slot.room ?? "",
+      classType: slot.classType,
+      batchSection: slot.batchSection ?? "",
+      color: slot.color,
+      uncertain: slot.uncertain,
+      note: slot.note,
+    }));
+
+    // Existing hidden slots are carried over.
+    // They are not replaced by new OCR output.
+    const preserved = versionSlots
+      .filter((slot) => !isTeachingDay(slot.dayOfWeek))
+      .map(toDraftSlot);
+
+    setDraftSlots([...imported, ...preserved]);
 
     setEditorInvalidCount(invalidCount);
     setEditorRejectedSlots(rejectedSlots);
@@ -755,17 +760,61 @@ export default function TimetablePage() {
     setEffectiveFrom(getDefaultEffectiveDate());
 
     setVersionLabel(
-      `${importedCourseLabel} — Imported timetable`
-        .slice(0, 100)
+      `${importedCourseLabel} — Imported timetable`.slice(0, 100)
     );
 
     closeImageImport();
     setEditorOpen(true);
   }
 
+  function getDaySlots(day: number) {
+    return visibleSlots
+      .filter((slot) => slot.dayOfWeek === day)
+      .sort((a, b) => a.startTime.localeCompare(b.startTime));
+  }
+
+  function renderWeeklyClass(
+    slot: (typeof visibleSlots)[number]
+  ) {
+    return (
+      <div
+        key={slot.id}
+        className="rounded-lg border border-slate-200 p-2.5 space-y-1.5 dark:border-slate-800"
+      >
+        <div className="flex items-start gap-2">
+          <span
+            className="mt-0.5 h-4 w-1 rounded-full shrink-0"
+            style={{ backgroundColor: slot.color }}
+          />
+
+          <p className="font-semibold text-sm break-words min-w-0">
+            {slot.subjectNameSnapshot}
+          </p>
+        </div>
+
+        <p className="text-xs text-slate-500 dark:text-slate-400">
+          {formatTimeDisplay(slot.startTime, timeFmt)}
+          {" – "}
+          {formatTimeDisplay(slot.endTime, timeFmt)}
+        </p>
+
+        <div className="flex flex-wrap gap-1.5 text-[11px] text-slate-400">
+          <span className="capitalize">{slot.classType}</span>
+
+          {slot.room && <span>· {slot.room}</span>}
+
+          {slot.batchSection && (
+            <span>· {slot.batchSection}</span>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  const mobileSlots = getDaySlots(selectedDay);
+
   return (
     <div className="space-y-5">
-
       {/* Page heading */}
 
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -775,9 +824,7 @@ export default function TimetablePage() {
           </h1>
 
           <p className="text-sm text-slate-500 dark:text-slate-400">
-            {activeSemester.name} · Updating from a
-            new date preserves past attendance and
-            timings.
+            {activeSemester.name} · Weekly schedule
           </p>
         </div>
 
@@ -796,14 +843,15 @@ export default function TimetablePage() {
             onClick={openTimetableEditor}
           >
             <Plus className="h-4 w-4" />
-            {visibleSlots.length === 0
+
+            {versionSlots.length === 0
               ? "Create Timetable"
               : "Update Timetable"}
           </Button>
         </div>
       </div>
 
-      {/* Timetable version selector */}
+      {/* Version selector */}
 
       {timetableVersions.length > 0 && (
         <div className="flex flex-wrap items-center gap-2 text-sm">
@@ -826,9 +874,8 @@ export default function TimetablePage() {
                 value={version.id}
               >
                 v{version.versionNumber} · Effective{" "}
-                {formatReadableDate(
-                  version.effectiveFrom
-                )}{" "}
+                {formatReadableDate(version.effectiveFrom)}
+                {" "}
                 ({version.label})
               </option>
             ))}
@@ -836,56 +883,37 @@ export default function TimetablePage() {
         </div>
       )}
 
-      {/* Empty timetable */}
+      {/* Compact empty state without duplicate buttons */}
 
       {visibleSlots.length === 0 ? (
         <Card>
-          <CardContent className="py-10 text-center space-y-3">
-            <CalendarDays className="mx-auto h-10 w-10 text-indigo-600" />
+          <CardContent className="py-7 text-center space-y-2">
+            <CalendarDays className="mx-auto h-9 w-9 text-indigo-600" />
 
-            <h2 className="text-lg font-semibold">
+            <h2 className="text-base font-semibold">
               No weekly classes yet
             </h2>
 
             <p className="text-sm text-slate-500 max-w-md mx-auto">
-              Add your recurring weekly slots
-              manually or import your course from
-              a college timetable image.
+              Create a timetable manually or import your course schedule.
             </p>
-
-            <div className="flex flex-wrap justify-center gap-2 pt-1">
-              <Button
-                variant="outline"
-                onClick={openImageImport}
-              >
-                Import Image
-              </Button>
-
-              <Button onClick={openTimetableEditor}>
-                Create Timetable
-              </Button>
-            </div>
           </CardContent>
         </Card>
       ) : (
         <>
-
-          {/* Mobile day view */}
+          {/* Mobile timetable: Monday-Saturday */}
 
           <div className="md:hidden space-y-3">
             <div
-              className="flex gap-1.5 overflow-x-auto pb-1"
+              className="grid grid-cols-6 gap-1"
               role="tablist"
               aria-label="Day of week"
             >
               {DAYS.map((day) => {
                 const isOff =
-                  activeSemester.weeklyOffDays.includes(
-                    day.value
-                  );
+                  activeSemester.weeklyOffDays.includes(day.value);
 
-                const active =
-                  selectedDay === day.value;
+                const active = selectedDay === day.value;
 
                 return (
                   <button
@@ -893,186 +921,90 @@ export default function TimetablePage() {
                     role="tab"
                     aria-selected={active}
                     type="button"
-                    onClick={() =>
-                      setSelectedDay(day.value)
-                    }
-                    className={`rounded-lg px-3 py-2 text-xs font-medium shrink-0 border transition-colors ${
+                    onClick={() => setSelectedDay(day.value)}
+                    className={`rounded-lg px-1 py-2 text-xs font-medium border transition-colors ${
                       active
                         ? "border-indigo-600 bg-indigo-600 text-white"
                         : "border-slate-200 bg-white text-slate-700 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300"
                     }`}
                   >
                     {day.short}
-                    {isOff ? " (Off)" : ""}
+
+                    {isOff && (
+                      <span className="block text-[9px] opacity-70">
+                        Off
+                      </span>
+                    )}
                   </button>
                 );
               })}
             </div>
 
             <Card>
-              <CardHeader>
-                <CardTitle>
-                  {DAYS.find(
-                    (day) => day.value === selectedDay
-                  )?.label}
-                </CardTitle>
+              <CardHeader className="pb-3">
+                <div className="flex items-center justify-between gap-2">
+                  <CardTitle>
+                    {DAYS.find(
+                      (day) => day.value === selectedDay
+                    )?.label}
+                  </CardTitle>
+
+                  <span className="text-xs text-slate-500">
+                    {mobileSlots.length} classes
+                  </span>
+                </div>
               </CardHeader>
 
-              <CardContent className="space-y-2.5">
-                {visibleSlots
-                  .filter(
-                    (slot) =>
-                      slot.dayOfWeek === selectedDay
-                  )
-                  .sort((a, b) =>
-                    a.startTime.localeCompare(
-                      b.startTime
-                    )
-                  )
-                  .map((slot) => (
-                    <div
-                      key={slot.id}
-                      className="flex items-start gap-3 rounded-lg border border-slate-200 p-3 dark:border-slate-800"
-                    >
-                      <div
-                        className="mt-1 h-8 w-1.5 rounded-full shrink-0"
-                        style={{
-                          backgroundColor: slot.color,
-                        }}
-                      />
-
-                      <div className="min-w-0">
-                        <p className="font-semibold text-sm">
-                          {slot.subjectNameSnapshot}
-                        </p>
-
-                        <p className="text-xs text-slate-500 mt-0.5">
-                          {formatTimeDisplay(
-                            slot.startTime,
-                            timeFmt
-                          )}{" "}
-                          –{" "}
-                          {formatTimeDisplay(
-                            slot.endTime,
-                            timeFmt
-                          )}
-                          {slot.room
-                            ? ` · ${slot.room}`
-                            : ""}
-                        </p>
-
-                        <p className="text-[11px] text-slate-400 capitalize mt-0.5">
-                          {slot.classType}
-                          {slot.batchSection
-                            ? ` · ${slot.batchSection}`
-                            : ""}
-                        </p>
-                      </div>
-                    </div>
-                  ))}
-
-                {!visibleSlots.some(
-                  (slot) =>
-                    slot.dayOfWeek === selectedDay
-                ) && (
-                  <p className="text-sm text-slate-500 py-4 text-center">
-                    No classes on this day.
+              <CardContent className="space-y-2">
+                {mobileSlots.length === 0 ? (
+                  <p className="text-xs text-slate-500 py-2">
+                    {activeSemester.weeklyOffDays.includes(selectedDay)
+                      ? "Weekly off"
+                      : "No classes scheduled"}
                   </p>
+                ) : (
+                  mobileSlots.map(renderWeeklyClass)
                 )}
               </CardContent>
             </Card>
           </div>
 
-          {/* Desktop week view */}
+          {/* Desktop: six cards, no stretched empty boxes */}
 
-          <div className="hidden md:grid md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+          <div className="hidden md:grid md:grid-cols-2 lg:grid-cols-3 gap-3 items-start">
             {DAYS.map((day) => {
-              const daySlots = visibleSlots
-                .filter(
-                  (slot) =>
-                    slot.dayOfWeek === day.value
-                )
-                .sort((a, b) =>
-                  a.startTime.localeCompare(
-                    b.startTime
-                  )
-                );
+              const daySlots = getDaySlots(day.value);
 
               const isOff =
-                activeSemester.weeklyOffDays.includes(
-                  day.value
-                );
+                activeSemester.weeklyOffDays.includes(day.value);
 
               return (
-                <Card
-                  key={day.value}
-                  className="flex flex-col"
-                >
-                  <CardHeader className="pb-2 border-b border-slate-100 dark:border-slate-800 flex flex-row items-center justify-between">
-                    <CardTitle className="text-sm">
-                      {day.label}
-                    </CardTitle>
+                <Card key={day.value}>
+                  <CardHeader className="pb-2 border-b border-slate-100 dark:border-slate-800">
+                    <div className="flex items-center justify-between gap-2">
+                      <CardTitle className="text-sm">
+                        {day.label}
+                      </CardTitle>
 
-                    {isOff && (
-                      <span className="rounded bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-400">
-                        Weekly Off
-                      </span>
-                    )}
+                      {isOff ? (
+                        <span className="rounded bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-400">
+                          Weekly Off
+                        </span>
+                      ) : (
+                        <span className="text-xs text-slate-500">
+                          {daySlots.length} classes
+                        </span>
+                      )}
+                    </div>
                   </CardHeader>
 
-                  <CardContent className="pt-3 space-y-2.5 flex-1">
+                  <CardContent className="pt-3 space-y-2">
                     {daySlots.length === 0 ? (
-                      <p className="text-xs text-slate-400 py-4 text-center">
-                        No classes
+                      <p className="text-xs text-slate-400 py-1">
+                        {isOff ? "No scheduled classes" : "No classes"}
                       </p>
                     ) : (
-                      daySlots.map((slot) => (
-                        <div
-                          key={slot.id}
-                          className="rounded-lg border border-slate-200 p-2.5 text-xs space-y-1 dark:border-slate-800"
-                        >
-                          <div className="flex items-center gap-2">
-                            <span
-                              className="h-2.5 w-2.5 rounded-full shrink-0"
-                              style={{
-                                backgroundColor: slot.color,
-                              }}
-                            />
-
-                            <span className="font-semibold text-sm truncate">
-                              {slot.subjectNameSnapshot}
-                            </span>
-                          </div>
-
-                          <p className="text-slate-500">
-                            {formatTimeDisplay(
-                              slot.startTime,
-                              timeFmt
-                            )}{" "}
-                            –{" "}
-                            {formatTimeDisplay(
-                              slot.endTime,
-                              timeFmt
-                            )}
-                          </p>
-
-                          <div className="flex flex-wrap gap-1.5 text-[11px] text-slate-400">
-                            <span className="capitalize">
-                              {slot.classType}
-                            </span>
-
-                            {slot.room && (
-                              <span>· {slot.room}</span>
-                            )}
-
-                            {slot.batchSection && (
-                              <span>
-                                · {slot.batchSection}
-                              </span>
-                            )}
-                          </div>
-                        </div>
-                      ))
+                      daySlots.map(renderWeeklyClass)
                     )}
                   </CardContent>
                 </Card>
@@ -1094,15 +1026,14 @@ export default function TimetablePage() {
       >
         <DialogContent className="max-w-3xl">
           <DialogTitle>
-            {visibleSlots.length === 0
+            {versionSlots.length === 0
               ? "Create Weekly Timetable"
               : "Update Weekly Timetable"}
           </DialogTitle>
 
           <DialogDescription>
-            Specify the effective date so historical
-            timetables and attendance records before
-            that date remain untouched.
+            Choose an effective date to preserve earlier timetable
+            and attendance history.
           </DialogDescription>
 
           <form
@@ -1110,15 +1041,10 @@ export default function TimetablePage() {
             className="mt-4 space-y-4"
           >
             {editorError && (
-              <Alert variant="error">
-                {editorError}
-              </Alert>
+              <Alert variant="error">{editorError}</Alert>
             )}
 
-            <fieldset
-              disabled={saving}
-              className="space-y-4"
-            >
+            <fieldset disabled={saving} className="space-y-4">
               <RejectedSlotsWarning
                 count={editorInvalidCount}
                 slots={editorRejectedSlots}
@@ -1127,8 +1053,7 @@ export default function TimetablePage() {
               <div className="grid gap-3 sm:grid-cols-2">
                 <div>
                   <FieldLabel htmlFor="tt-eff-date">
-                    From which date does this
-                    timetable apply?
+                    Effective from
                   </FieldLabel>
 
                   <Input
@@ -1138,10 +1063,7 @@ export default function TimetablePage() {
                     min={activeSemester.startDate}
                     value={effectiveFrom}
                     onChange={(event) => {
-                      setEffectiveFrom(
-                        event.target.value
-                      );
-
+                      setEffectiveFrom(event.target.value);
                       setConfirmReconcile(false);
                       setReconciliationPreview(null);
                     }}
@@ -1158,28 +1080,19 @@ export default function TimetablePage() {
                     value={versionLabel}
                     maxLength={100}
                     onChange={(event) =>
-                      setVersionLabel(
-                        event.target.value
-                      )
+                      setVersionLabel(event.target.value)
                     }
-                    placeholder="e.g. BCA-4 Timetable"
+                    placeholder="BCA-4 Timetable"
                   />
                 </div>
               </div>
 
               {draftWarnings.length > 0 && (
-                <Alert
-                  variant="warning"
-                  title="Schedule Warnings"
-                >
+                <Alert variant="warning" title="Schedule Warnings">
                   <ul className="list-disc pl-4 space-y-1 text-xs">
-                    {draftWarnings.map(
-                      (warning, index) => (
-                        <li key={index}>
-                          {warning.message}
-                        </li>
-                      )
-                    )}
+                    {draftWarnings.map((warning, index) => (
+                      <li key={index}>{warning.message}</li>
+                    ))}
                   </ul>
                 </Alert>
               )}
@@ -1190,25 +1103,16 @@ export default function TimetablePage() {
                   title="Historical Reconciliation Required"
                 >
                   <p className="mb-2 text-xs">
-                    On or after {effectiveFrom}, there
-                    are{" "}
+                    On or after {effectiveFrom}, there are{" "}
                     <strong>
-                      {
-                        reconciliationPreview
-                          .markedAttendanceCount
-                      }
+                      {reconciliationPreview.markedAttendanceCount}
                     </strong>{" "}
-                    already-marked attendance records
-                    and{" "}
+                    already-marked attendance records and{" "}
                     <strong>
-                      {
-                        reconciliationPreview
-                          .extraClassesCount
-                      }
+                      {reconciliationPreview.extraClassesCount}
                     </strong>{" "}
-                    extra classes. Existing marked
-                    attendance and extra classes will
-                    be preserved.
+                    extra classes. Existing marked attendance and
+                    extra classes will be preserved.
                   </p>
 
                   <label className="flex items-center gap-2 text-xs font-medium cursor-pointer">
@@ -1216,208 +1120,185 @@ export default function TimetablePage() {
                       type="checkbox"
                       checked={confirmReconcile}
                       onChange={(event) =>
-                        setConfirmReconcile(
-                          event.target.checked
-                        )
+                        setConfirmReconcile(event.target.checked)
                       }
                     />
-
                     <span>
-                      Confirm updating the schedule
-                      from {effectiveFrom} while
-                      preserving marked history.
+                      Confirm updating the schedule from{" "}
+                      {effectiveFrom} while preserving marked history.
                     </span>
                   </label>
                 </Alert>
               )}
 
-              {/* Editable class list */}
+              {/* Editable Monday-Saturday slots only */}
 
               <div className="space-y-3 max-h-[42vh] overflow-y-auto pr-1">
-                {draftSlots.map((slot, index) => (
-                  <div
-                    key={index}
-                    className="rounded-lg border border-slate-200 p-3 space-y-2.5 dark:border-slate-800"
-                  >
-                    {slot.uncertain && (
-                      <div className="flex items-start gap-2 rounded-md bg-amber-50 p-2 text-xs text-amber-800 dark:bg-amber-950/40 dark:text-amber-400">
-                        <AlertTriangle className="h-4 w-4 shrink-0" />
+                {draftSlots.map((slot, index) => {
+                  // Hidden existing records remain in state and
+                  // in the save payload, but are not rendered.
+                  if (!isTeachingDay(slot.dayOfWeek)) return null;
 
-                        <span>
-                          {slot.note ||
-                            "AI marked this class as uncertain. Verify its details."}
-                        </span>
-                      </div>
-                    )}
+                  return (
+                    <div
+                      key={index}
+                      className="rounded-lg border border-slate-200 p-3 space-y-2.5 dark:border-slate-800"
+                    >
+                      {slot.uncertain && (
+                        <div className="flex items-start gap-2 rounded-md bg-amber-50 p-2 text-xs text-amber-800 dark:bg-amber-950/40 dark:text-amber-400">
+                          <AlertTriangle className="h-4 w-4 shrink-0" />
+                          <span>
+                            {slot.note ||
+                              "AI marked this class as uncertain. Verify its details."}
+                          </span>
+                        </div>
+                      )}
 
-                    <div className="grid gap-2.5 sm:grid-cols-4">
-                      <div className="sm:col-span-2">
-                        <FieldLabel>
-                          Subject / class name
-                        </FieldLabel>
+                      <div className="grid gap-2.5 sm:grid-cols-4">
+                        <div className="sm:col-span-2">
+                          <FieldLabel>Subject / class name</FieldLabel>
 
-                        <Input
-                          required
-                          maxLength={100}
-                          value={slot.subjectName}
-                          onChange={(event) =>
-                            updateDraftSlot(index, {
-                              subjectName:
-                                event.target.value,
-                            })
-                          }
-                          placeholder="Operating Systems"
-                        />
-                      </div>
+                          <Input
+                            required
+                            maxLength={100}
+                            value={slot.subjectName}
+                            onChange={(event) =>
+                              updateDraftSlot(index, {
+                                subjectName: event.target.value,
+                              })
+                            }
+                            placeholder="Operating Systems"
+                          />
+                        </div>
 
-                      <div>
-                        <FieldLabel>Day</FieldLabel>
+                        <div>
+                          <FieldLabel>Day</FieldLabel>
 
-                        <SelectInput
-                          value={slot.dayOfWeek}
-                          onChange={(event) =>
-                            updateDraftSlot(index, {
-                              dayOfWeek: Number(
-                                event.target.value
-                              ),
-                            })
-                          }
-                        >
-                          {DAYS.map((day) => (
-                            <option
-                              key={day.value}
-                              value={day.value}
-                            >
-                              {day.label}
-                            </option>
-                          ))}
-                        </SelectInput>
-                      </div>
-
-                      <div>
-                        <FieldLabel>Type</FieldLabel>
-
-                        <SelectInput
-                          value={slot.classType}
-                          onChange={(event) =>
-                            updateDraftSlot(index, {
-                              classType:
-                                event.target.value as
-                                  | "theory"
-                                  | "practical",
-                            })
-                          }
-                        >
-                          <option value="theory">
-                            Theory
-                          </option>
-
-                          <option value="practical">
-                            Practical
-                          </option>
-                        </SelectInput>
-                      </div>
-                    </div>
-
-                    <div className="grid gap-2.5 sm:grid-cols-5 items-end">
-
-                      <div>
-                        <FieldLabel>Start</FieldLabel>
-
-                        <Input
-                          type="time"
-                          required
-                          value={slot.startTime}
-                          onChange={(event) =>
-                            updateDraftSlot(index, {
-                              startTime:
-                                event.target.value,
-                            })
-                          }
-                        />
-                      </div>
-
-                      <div>
-                        <FieldLabel>End</FieldLabel>
-
-                        <Input
-                          type="time"
-                          required
-                          value={slot.endTime}
-                          onChange={(event) =>
-                            updateDraftSlot(index, {
-                              endTime:
-                                event.target.value,
-                            })
-                          }
-                        />
-                      </div>
-
-                      <div>
-                        <FieldLabel>Room</FieldLabel>
-
-                        <Input
-                          maxLength={50}
-                          value={slot.room ?? ""}
-                          onChange={(event) =>
-                            updateDraftSlot(index, {
-                              room: event.target.value,
-                            })
-                          }
-                          placeholder="Room 101"
-                        />
-                      </div>
-
-                      <div>
-                        <FieldLabel>
-                          Batch (opt.)
-                        </FieldLabel>
-
-                        <Input
-                          maxLength={40}
-                          value={slot.batchSection ?? ""}
-                          onChange={(event) =>
-                            updateDraftSlot(index, {
-                              batchSection:
-                                event.target.value,
-                            })
-                          }
-                          placeholder="Batch A"
-                        />
-                      </div>
-
-                      <div className="flex items-center justify-between gap-2">
-                        <input
-                          aria-label="Class color"
-                          type="color"
-                          value={slot.color}
-                          onChange={(event) =>
-                            updateDraftSlot(index, {
-                              color: event.target.value,
-                            })
-                          }
-                          className="h-9 w-11 cursor-pointer rounded border border-slate-200 bg-transparent"
-                        />
-
-                        {draftSlots.length > 1 && (
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            aria-label="Remove slot"
-                            onClick={() =>
-                              removeDraftSlot(index)
+                          <SelectInput
+                            value={slot.dayOfWeek}
+                            onChange={(event) =>
+                              updateDraftSlot(index, {
+                                dayOfWeek: Number(event.target.value),
+                              })
                             }
                           >
-                            <Trash2 className="h-4 w-4 text-red-500" />
-                          </Button>
-                        )}
+                            {DAYS.map((day) => (
+                              <option
+                                key={day.value}
+                                value={day.value}
+                              >
+                                {day.label}
+                              </option>
+                            ))}
+                          </SelectInput>
+                        </div>
+
+                        <div>
+                          <FieldLabel>Type</FieldLabel>
+
+                          <SelectInput
+                            value={slot.classType}
+                            onChange={(event) =>
+                              updateDraftSlot(index, {
+                                classType: event.target.value as
+                                  | "theory"
+                                  | "practical",
+                              })
+                            }
+                          >
+                            <option value="theory">Theory</option>
+                            <option value="practical">Practical</option>
+                          </SelectInput>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-5 items-end">
+                        <div>
+                          <FieldLabel>Start</FieldLabel>
+                          <Input
+                            type="time"
+                            required
+                            value={slot.startTime}
+                            onChange={(event) =>
+                              updateDraftSlot(index, {
+                                startTime: event.target.value,
+                              })
+                            }
+                          />
+                        </div>
+
+                        <div>
+                          <FieldLabel>End</FieldLabel>
+                          <Input
+                            type="time"
+                            required
+                            value={slot.endTime}
+                            onChange={(event) =>
+                              updateDraftSlot(index, {
+                                endTime: event.target.value,
+                              })
+                            }
+                          />
+                        </div>
+
+                        <div>
+                          <FieldLabel>Room</FieldLabel>
+                          <Input
+                            maxLength={50}
+                            value={slot.room ?? ""}
+                            onChange={(event) =>
+                              updateDraftSlot(index, {
+                                room: event.target.value,
+                              })
+                            }
+                            placeholder="Optional"
+                          />
+                        </div>
+
+                        <div>
+                          <FieldLabel>Batch</FieldLabel>
+                          <Input
+                            maxLength={40}
+                            value={slot.batchSection ?? ""}
+                            onChange={(event) =>
+                              updateDraftSlot(index, {
+                                batchSection: event.target.value,
+                              })
+                            }
+                            placeholder="Optional"
+                          />
+                        </div>
+
+                        <div className="flex items-center justify-between gap-2">
+                          <input
+                            aria-label="Class color"
+                            type="color"
+                            value={slot.color}
+                            onChange={(event) =>
+                              updateDraftSlot(index, {
+                                color: event.target.value,
+                              })
+                            }
+                            className="h-9 w-11 cursor-pointer rounded border border-slate-200 bg-transparent"
+                          />
+
+                          {visibleDraftCount > 1 && (
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              aria-label="Remove slot"
+                              onClick={() => removeDraftSlot(index)}
+                            >
+                              <Trash2 className="h-4 w-4 text-red-500" />
+                            </Button>
+                          )}
+                        </div>
                       </div>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
-
-              {/* Required review for partial OCR results */}
 
               {needsOcrReview && (
                 <div className="rounded-lg border border-amber-200 bg-amber-50/50 p-3 dark:border-amber-900/60 dark:bg-amber-950/30">
@@ -1427,18 +1308,14 @@ export default function TimetablePage() {
                       className="mt-0.5"
                       checked={confirmedOcrReview}
                       onChange={(event) =>
-                        setConfirmedOcrReview(
-                          event.target.checked
-                        )
+                        setConfirmedOcrReview(event.target.checked)
                       }
                     />
 
                     <span className="text-xs leading-relaxed">
-                      I have compared the extracted
-                      timetable with the original image,
-                      checked the uncertain timings and
-                      added or corrected the missing
-                      classes as needed.
+                      I have compared the extracted timetable with
+                      the original image, checked uncertain timings,
+                      and added or corrected missing classes as needed.
                     </span>
                   </label>
                 </div>
@@ -1446,6 +1323,7 @@ export default function TimetablePage() {
 
               <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
                 <Button
+                  type="button"
                   variant="outline"
                   size="sm"
                   onClick={addDraftSlot}
@@ -1456,10 +1334,9 @@ export default function TimetablePage() {
 
                 <div className="flex gap-2">
                   <Button
+                    type="button"
                     variant="outline"
-                    onClick={() =>
-                      setEditorOpen(false)
-                    }
+                    onClick={() => setEditorOpen(false)}
                   >
                     Cancel
                   </Button>
@@ -1469,10 +1346,7 @@ export default function TimetablePage() {
                     disabled={
                       saving ||
                       !isOnline ||
-                      (
-                        needsOcrReview &&
-                        !confirmedOcrReview
-                      )
+                      (needsOcrReview && !confirmedOcrReview)
                     }
                   >
                     {saving
@@ -1486,7 +1360,7 @@ export default function TimetablePage() {
         </DialogContent>
       </Dialog>
 
-      {/* Smart course-specific timetable import */}
+      {/* Smart timetable import */}
 
       <Dialog
         open={importOpen}
@@ -1507,27 +1381,19 @@ export default function TimetablePage() {
           </DialogTitle>
 
           <DialogDescription>
-            Upload your complete college timetable.
-            AI will extract only the selected course
-            or division. Images are sent to the
-            configured AI provider for processing.
-            Extraction may consume API quota.
+            Upload a college timetable and extract your course
+            schedule. Images are sent to the configured AI provider
+            and extraction may consume API quota.
           </DialogDescription>
 
-          <div className="mt-4 space-y-5">
+          <div className="mt-4 space-y-4">
             {importError && (
-              <Alert variant="error">
-                {importError}
-              </Alert>
+              <Alert variant="error">{importError}</Alert>
             )}
 
             {importMessage && (
               <Alert
-                variant={
-                  invalidCount > 0
-                    ? "warning"
-                    : "success"
-                }
+                variant={invalidCount > 0 ? "warning" : "success"}
               >
                 {importMessage}
               </Alert>
@@ -1535,14 +1401,11 @@ export default function TimetablePage() {
 
             {!isOnline && (
               <Alert variant="warning">
-                Internet connectivity is required
-                for AI timetable extraction.
+                Internet connectivity is required for AI extraction.
               </Alert>
             )}
 
-            {/* Course selection */}
-
-            <div className="rounded-xl border border-indigo-200 bg-indigo-50/50 p-4 space-y-3 dark:border-indigo-900/60 dark:bg-indigo-950/30">
+            <div className="rounded-xl border border-indigo-200 bg-indigo-50/50 p-3 space-y-3 dark:border-indigo-900/60 dark:bg-indigo-950/30">
               <div className="flex items-center gap-3">
                 <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-indigo-100 dark:bg-indigo-900/60">
                   <GraduationCap className="h-5 w-5 text-indigo-600 dark:text-indigo-400" />
@@ -1552,62 +1415,41 @@ export default function TimetablePage() {
                   <p className="text-sm font-semibold">
                     Your course / division
                   </p>
-
                   <p className="text-xs text-slate-500 dark:text-slate-400">
-                    Enter the exact column heading
-                    printed on your timetable.
+                    Enter the exact column heading.
                   </p>
                 </div>
               </div>
 
-              <div>
-                <FieldLabel htmlFor="ocr-course-label">
-                  Course label
-                </FieldLabel>
-
-                <Input
-                  id="ocr-course-label"
-                  placeholder="e.g. BCA-4"
-                  value={courseLabel}
-                  maxLength={80}
-                  disabled={extracting}
-                  autoComplete="off"
-                  onChange={(event) => {
-                    setCourseLabel(
-                      event.target.value
-                    );
-
-                    clearExtractionResults();
-                  }}
-                  className="h-12 text-base font-semibold"
-                />
-              </div>
+              <Input
+                id="ocr-course-label"
+                aria-label="Course label"
+                placeholder="e.g. BCA-4"
+                value={courseLabel}
+                maxLength={80}
+                disabled={extracting}
+                autoComplete="off"
+                onChange={(event) => {
+                  setCourseLabel(event.target.value);
+                  clearExtractionResults();
+                }}
+                className="h-11 text-base font-semibold"
+              />
 
               {courseLabel.trim() && (
                 <div className="flex items-center gap-2 text-xs font-medium text-indigo-700 dark:text-indigo-300">
                   <CheckCircle2 className="h-4 w-4 shrink-0" />
 
                   <span>
-                    Extract only{" "}
-                    {courseLabel.trim()} across
-                    all available days.
+                    Extract only {courseLabel.trim()} · Monday-Saturday
                   </span>
                 </div>
               )}
-
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                Example: BCA-4 means the exact BCA-4
-                column, not BCA-2, BCA-6 or any
-                other course.
-              </p>
             </div>
-
-            {/* Image selection */}
 
             <div>
               <FieldLabel htmlFor="tt-image-file">
-                Choose timetable image
-                (PNG, JPEG, WEBP, max 5 MB)
+                Timetable image (PNG, JPEG, WEBP, max 5 MB)
               </FieldLabel>
 
               <Input
@@ -1616,36 +1458,28 @@ export default function TimetablePage() {
                 accept="image/png,image/jpeg,image/webp"
                 disabled={extracting}
                 onChange={(event) => {
-                  const file =
-                    event.target.files?.[0] ?? null;
+                  const file = event.target.files?.[0] ?? null;
 
                   clearExtractionResults();
-
                   setSelectedFile(file);
+
                   setPreviewUrl(
-                    file
-                      ? URL.createObjectURL(file)
-                      : null
+                    file ? URL.createObjectURL(file) : null
                   );
                 }}
               />
             </div>
 
-            {previewUrl && (
-              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-slate-950/50">
+            {/* Hide large preview after successful extraction. */}
 
+            {previewUrl && extractedSlots.length === 0 && (
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-2 dark:border-slate-800 dark:bg-slate-950/50">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
                   src={previewUrl}
                   alt="Selected timetable preview"
-                  className="max-h-72 w-full object-contain rounded-lg"
+                  className="max-h-52 w-full object-contain rounded-lg"
                 />
-
-                {selectedFile && (
-                  <p className="mt-2 text-center text-xs text-slate-500 break-all">
-                    {selectedFile.name}
-                  </p>
-                )}
               </div>
             )}
 
@@ -1658,19 +1492,16 @@ export default function TimetablePage() {
                   extracting ||
                   !isOnline
                 }
-                onClick={() =>
-                  void handleExtractImage()
-                }
+                onClick={() => void handleExtractImage()}
               >
                 {extracting ? (
                   <>
                     <Loader2 className="h-4 w-4 animate-spin" />
-                    Extracting {courseLabel.trim()}...
+                    Extracting...
                   </>
                 ) : (
                   <>
                     <Sparkles className="h-4 w-4" />
-
                     {courseLabel.trim()
                       ? `Extract ${courseLabel.trim()} Schedule`
                       : "Extract Schedule"}
@@ -1686,80 +1517,70 @@ export default function TimetablePage() {
                   openTimetableEditor();
                 }}
               >
-                Enter Manually Instead
+                Enter Manually
               </Button>
             </div>
 
+            {/* One progress indicator instead of repeated boxes. */}
+
             {extracting && (
-              <div
+              <p
                 role="status"
-                className="rounded-xl border border-indigo-200 bg-indigo-50 p-4 dark:border-indigo-900/60 dark:bg-indigo-950/30"
+                className="text-xs text-slate-500 dark:text-slate-400"
               >
-                <div className="flex items-center gap-3">
-                  <Loader2 className="h-5 w-5 shrink-0 animate-spin text-indigo-600 dark:text-indigo-400" />
-
-                  <div>
-                    <p className="text-sm font-semibold">
-                      Analyzing {courseLabel.trim()}
-                    </p>
-
-                    <p className="text-xs text-slate-500 dark:text-slate-400">
-                      Reading your course column,
-                      checking afternoon timings
-                      and validating the weekly
-                      schedule.
-                    </p>
-                  </div>
-                </div>
-              </div>
+                Reading your course column and validating class timings...
+              </p>
             )}
-
-            {/* Extraction results */}
 
             {extractedSlots.length > 0 && (
               <div className="space-y-4 border-t border-slate-200 pt-4 dark:border-slate-800">
+                <div className="flex items-center gap-3">
+                  {invalidCount > 0 ? (
+                    <AlertTriangle className="h-6 w-6 shrink-0 text-amber-600 dark:text-amber-400" />
+                  ) : (
+                    <CheckCircle2 className="h-6 w-6 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                  )}
 
-                <div
-                  className={`rounded-xl border p-4 ${
-                    invalidCount > 0
-                      ? "border-amber-200 bg-amber-50 dark:border-amber-900/60 dark:bg-amber-950/30"
-                      : "border-emerald-200 bg-emerald-50 dark:border-emerald-900/60 dark:bg-emerald-950/30"
-                  }`}
-                >
-                  <div className="flex items-center gap-3">
-                    {invalidCount > 0 ? (
-                      <AlertTriangle className="h-7 w-7 shrink-0 text-amber-600 dark:text-amber-400" />
-                    ) : (
-                      <CheckCircle2 className="h-7 w-7 shrink-0 text-emerald-600 dark:text-emerald-400" />
-                    )}
-
-                    <div>
-                      <p className="text-base font-semibold">
-                        {importedCourseLabel} Timetable
-                      </p>
-
-                      <p className="text-xs text-slate-600 dark:text-slate-400">
-                        {filteredImportedSlots.length}{" "}
-                        valid classes across{" "}
-                        {
-                          new Set(
-                            filteredImportedSlots.map(
-                              (slot) => slot.dayOfWeek
-                            )
-                          ).size
-                        }{" "}
-                        days
-                      </p>
-                    </div>
+                  <div>
+                    <p className="text-base font-semibold">
+                      {importedCourseLabel} Timetable
+                    </p>
+                    <p className="text-xs text-slate-500">
+                      {filteredImportedSlots.length} valid classes
+                      {" across "}
+                      {
+                        new Set(
+                          filteredImportedSlots.map(
+                            (slot) => slot.dayOfWeek
+                          )
+                        ).size
+                      }{" "}
+                      days
+                    </p>
                   </div>
                 </div>
+
+                {/* Keep original image available for verification. */}
+
+                {previewUrl && (
+                  <details className="rounded-lg border border-slate-200 p-2 dark:border-slate-800">
+                    <summary className="cursor-pointer text-xs font-medium text-slate-500">
+                      View original image
+                    </summary>
+
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={previewUrl}
+                      alt="Original timetable for comparison"
+                      className="mt-3 w-full max-h-96 object-contain rounded-lg"
+                    />
+                  </details>
+                )}
 
                 <RejectedSlotsWarning
                   count={invalidCount}
                   slots={rejectedSlots}
                 />
-
-                {/* Practical batch filter */}
 
                 {batchesDetected.length > 0 && (
                   <div>
@@ -1771,9 +1592,7 @@ export default function TimetablePage() {
                       id="batch-filter"
                       value={selectedBatch}
                       onChange={(event) =>
-                        setSelectedBatch(
-                          event.target.value
-                        )
+                        setSelectedBatch(event.target.value)
                       }
                     >
                       <option value="">
@@ -1781,52 +1600,48 @@ export default function TimetablePage() {
                       </option>
 
                       {batchesDetected.map((batch) => (
-                        <option
-                          key={batch}
-                          value={batch}
-                        >
+                        <option key={batch} value={batch}>
                           {batch}
                         </option>
                       ))}
                     </SelectInput>
 
                     <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400">
-                      Common classes without a batch
-                      label remain included. Verify
-                      that these apply to your batch.
+                      Common classes without a batch label remain
+                      included. Verify that they apply to your batch.
                     </p>
                   </div>
                 )}
 
                 <Alert variant="info">
-                  Compare this schedule with your
-                  original image. Verify all afternoon
-                  timings and lab sessions.
-                  No classes have been saved yet.
+                  Verify subjects, timings and lab sessions against
+                  your original image. No classes have been saved yet.
                 </Alert>
 
-                {/* Day-wise extracted schedule */}
+                {/* Only days containing extracted classes are shown. */}
 
-                <div className="max-h-[42vh] overflow-y-auto space-y-4 pr-1">
+                <div className="max-h-[42vh] overflow-y-auto space-y-3 pr-1">
+                  {filteredImportedSlots.length === 0 && (
+                    <p className="text-sm text-slate-500">
+                      No classes match the selected batch.
+                    </p>
+                  )}
+
                   {DAYS.map((day) => {
-                    const daySlots =
-                      filteredImportedSlots
-                        .filter(
-                          (slot) =>
-                            slot.dayOfWeek === day.value
-                        )
-                        .sort((a, b) =>
-                          a.startTime.localeCompare(
-                            b.startTime
-                          )
-                        );
+                    const daySlots = filteredImportedSlots
+                      .filter((slot) => slot.dayOfWeek === day.value)
+                      .sort((a, b) =>
+                        a.startTime.localeCompare(b.startTime)
+                      );
+
+                    if (daySlots.length === 0) return null;
 
                     return (
                       <div
                         key={day.value}
                         className="rounded-xl border border-slate-200 overflow-hidden dark:border-slate-800"
                       >
-                        <div className="flex items-center justify-between bg-slate-100 px-3 py-2.5 dark:bg-slate-800/70">
+                        <div className="flex items-center justify-between bg-slate-100 px-3 py-2 dark:bg-slate-800/70">
                           <p className="text-sm font-semibold">
                             {day.label}
                           </p>
@@ -1837,71 +1652,60 @@ export default function TimetablePage() {
                         </div>
 
                         <div className="p-2 space-y-2">
-                          {daySlots.length === 0 ? (
-                            <p className="py-3 text-center text-xs text-slate-400">
-                              No extracted classes
-                            </p>
-                          ) : (
-                            daySlots.map(
-                              (slot, index) => (
-                                <div
-                                  key={index}
-                                  className="flex items-start gap-3 rounded-lg border border-slate-200 p-3 dark:border-slate-800"
-                                >
-                                  <span
-                                    className="h-9 w-1.5 shrink-0 rounded-full"
-                                    style={{
-                                      backgroundColor:
-                                        slot.color,
-                                    }}
-                                  />
+                          {daySlots.map((slot, index) => (
+                            <div
+                              key={index}
+                              className="flex items-start gap-3 rounded-lg border border-slate-200 p-2.5 dark:border-slate-800"
+                            >
+                              <span
+                                className="h-8 w-1 shrink-0 rounded-full"
+                                style={{ backgroundColor: slot.color }}
+                              />
 
-                                  <div className="min-w-0 flex-1">
-                                    <p className="text-sm font-semibold break-words">
-                                      {slot.subjectName}
-                                    </p>
+                              <div className="min-w-0 flex-1">
+                                <p className="text-sm font-semibold break-words">
+                                  {slot.subjectName}
+                                </p>
 
-                                    <p className="text-xs text-slate-500 dark:text-slate-400">
-                                      {formatTimeDisplay(
-                                        slot.startTime,
-                                        timeFmt
-                                      )}{" "}
-                                      –{" "}
-                                      {formatTimeDisplay(
-                                        slot.endTime,
-                                        timeFmt
-                                      )}
-                                    </p>
-
-                                    <p className="text-xs text-slate-400 capitalize mt-1">
-                                      {slot.classType}
-
-                                      {slot.room
-                                        ? ` · ${slot.room}`
-                                        : ""}
-
-                                      {slot.batchSection
-                                        ? ` · ${slot.batchSection}`
-                                        : ""}
-                                    </p>
-
-                                    {slot.note && (
-                                      <p className="mt-1 text-xs text-amber-600 dark:text-amber-400">
-                                        {slot.note}
-                                      </p>
-                                    )}
-                                  </div>
-
-                                  {slot.uncertain && (
-                                    <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-amber-50 px-2 py-1 text-[10px] font-medium text-amber-800 dark:bg-amber-950/50 dark:text-amber-400">
-                                      <AlertTriangle className="h-3 w-3" />
-                                      Review
-                                    </span>
+                                <p className="text-xs text-slate-500 dark:text-slate-400">
+                                  {formatTimeDisplay(
+                                    slot.startTime,
+                                    timeFmt
                                   )}
-                                </div>
-                              )
-                            )
-                          )}
+                                  {" – "}
+                                  {formatTimeDisplay(
+                                    slot.endTime,
+                                    timeFmt
+                                  )}
+                                </p>
+
+                                <p className="text-xs text-slate-400 capitalize mt-1">
+                                  {slot.classType}
+
+                                  {slot.room
+                                    ? ` · ${slot.room}`
+                                    : ""}
+
+                                  {slot.batchSection
+                                    ? ` · ${slot.batchSection}`
+                                    : ""}
+                                </p>
+
+                                {slot.note && (
+                                  <p className="mt-1 text-xs text-amber-600 dark:text-amber-400">
+                                    {slot.note}
+                                  </p>
+                                )}
+                              </div>
+
+                              {slot.uncertain && (
+                                <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-amber-50 px-2 py-1 text-[10px] font-medium text-amber-800 dark:bg-amber-950/50 dark:text-amber-400">
+                                  <AlertTriangle className="h-3 w-3" />
+                                  Review
+                                </span>
+                              )}
+                            </div>
+                          ))}
                         </div>
                       </div>
                     );
@@ -1919,8 +1723,7 @@ export default function TimetablePage() {
                 >
                   <CheckCircle2 className="h-4 w-4" />
 
-                  Review &amp; Edit{" "}
-                  {importedCourseLabel} Schedule
+                  Review &amp; Edit {importedCourseLabel} Schedule
                 </Button>
               </div>
             )}

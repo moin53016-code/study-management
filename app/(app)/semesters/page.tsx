@@ -33,7 +33,10 @@ import {
   downloadSemesterSummaryPdf,
   generateAttendanceCsv,
 } from "@/features/reports/export";
-import { formatReadableDate, getTodayDateString } from "@/lib/dates/timezone";
+import {
+  formatReadableDate,
+  getTodayDateString,
+} from "@/lib/dates/timezone";
 import type {
   AttendanceRecord,
   AuditLogEntry,
@@ -43,7 +46,6 @@ import type {
 } from "@/lib/types/domain";
 
 const DAYS = [
-  { value: 0, label: "Sun" },
   { value: 1, label: "Mon" },
   { value: 2, label: "Tue" },
   { value: 3, label: "Wed" },
@@ -51,6 +53,8 @@ const DAYS = [
   { value: 5, label: "Fri" },
   { value: 6, label: "Sat" },
 ];
+
+const DEFAULT_OFF_DAY = 0;
 
 export default function SemestersPage() {
   const {
@@ -69,20 +73,30 @@ export default function SemestersPage() {
 
   const [createOpen, setCreateOpen] = React.useState(false);
   const [name, setName] = React.useState("");
+
   const [startDate, setStartDate] = React.useState(() =>
     getTodayDateString(profile?.timezone ?? "UTC")
   );
+
   const [timezone, setTimezone] = React.useState(
     profile?.timezone ?? "UTC"
   );
+
   const [targetPercent, setTargetPercent] = React.useState(
     profile?.defaultTargetPercent ?? 75
   );
-  const [weeklyOffDays, setWeeklyOffDays] = React.useState<number[]>([0]);
-  const [formError, setFormError] = React.useState<string | null>(null);
+
+  const [weeklyOffDays, setWeeklyOffDays] =
+    React.useState<number[]>([DEFAULT_OFF_DAY]);
+
+  const [formError, setFormError] =
+    React.useState<string | null>(null);
+
   const [busy, setBusy] = React.useState(false);
 
-  const [endConfirmOpen, setEndConfirmOpen] = React.useState(false);
+  const [endConfirmOpen, setEndConfirmOpen] =
+    React.useState(false);
+
   const [viewedSummary, setViewedSummary] = React.useState<{
     semester: Semester;
     holidays: Holiday[];
@@ -93,6 +107,7 @@ export default function SemestersPage() {
 
   const activeSummary = React.useMemo(() => {
     if (!activeSemester) return null;
+
     return computeAttendanceSummary(
       occurrences,
       attendanceRecords,
@@ -101,14 +116,33 @@ export default function SemestersPage() {
     );
   }, [activeSemester, occurrences, attendanceRecords]);
 
+  function toggleWeeklyOff(day: number) {
+    if (day < 1 || day > 6) return;
+
+    setWeeklyOffDays((previous) => {
+      if (previous.includes(day)) {
+        return previous.filter((value) => value !== day);
+      }
+
+      if (previous.length >= 6) return previous;
+
+      return [...previous, day];
+    });
+  }
+
   async function handleCreateSemester(e: React.FormEvent) {
     e.preventDefault();
     setFormError(null);
+
     if (!isOnline) {
       setFormError("Connect to the internet to start a new semester.");
       return;
     }
+
+    if (busy) return;
+
     setBusy(true);
+
     try {
       const res = await accountFetch("/api/semesters", {
         method: "POST",
@@ -117,21 +151,28 @@ export default function SemestersPage() {
           name,
           startDate,
           timezone,
-          weeklyOffDays,
+          weeklyOffDays: Array.from(
+            new Set([DEFAULT_OFF_DAY, ...weeklyOffDays])
+          ).sort((a, b) => a - b),
           targetPercent: Number(targetPercent),
         }),
       });
+
       const json = await res.json();
+
       if (!res.ok) {
         setFormError(json.error ?? "Failed to create semester");
         return;
       }
+
       await syncNow();
       setCreateOpen(false);
       setName("");
     } catch (err) {
       setFormError(
-        err instanceof Error ? err.message : "Failed to create semester"
+        err instanceof Error
+          ? err.message
+          : "Failed to create semester"
       );
     } finally {
       setBusy(false);
@@ -139,19 +180,28 @@ export default function SemestersPage() {
   }
 
   async function handleEndActiveSemester() {
-    if (!activeSemester) return;
+    if (!activeSemester || busy) return;
+
     setBusy(true);
+
     try {
       if (pendingCount > 0 && isOnline) {
         await syncNow();
       }
-      const res = await accountFetch(`/api/semesters/${activeSemester.id}/end`, {
-        method: "POST",
-      });
+
+      const res = await accountFetch(
+        `/api/semesters/${activeSemester.id}/end`,
+        { method: "POST" }
+      );
+
       const json = await res.json();
-      if (!res.ok) throw new Error(json.error ?? "Failed to end semester");
+
+      if (!res.ok) {
+        throw new Error(json.error ?? "Failed to end semester");
+      }
 
       const endedSem = json.semester as Semester;
+
       setViewedSummary({
         semester: endedSem,
         holidays,
@@ -159,11 +209,14 @@ export default function SemestersPage() {
         attendanceRecords,
         auditLogs: [],
       });
+
       await syncNow();
       setEndConfirmOpen(false);
     } catch (err) {
       setFormError(
-        err instanceof Error ? err.message : "Failed to end semester"
+        err instanceof Error
+          ? err.message
+          : "Failed to end semester"
       );
     } finally {
       setBusy(false);
@@ -172,18 +225,34 @@ export default function SemestersPage() {
 
   async function openArchivedSemester(sem: Semester) {
     if (!isOnline) {
-      setFormError("Connect online to inspect archived semester records.");
+      setFormError(
+        "Connect online to inspect archived semester records."
+      );
       return;
     }
+
     setBusy(true);
+
     try {
       const [bundleRes, auditRes] = await Promise.all([
-        accountFetch(`/api/semesters/${sem.id}`, { cache: "no-store" }),
-        accountFetch(`/api/semesters/${sem.id}/audit`, { cache: "no-store" }),
+        accountFetch(`/api/semesters/${sem.id}`, {
+          cache: "no-store",
+        }),
+        accountFetch(`/api/semesters/${sem.id}/audit`, {
+          cache: "no-store",
+        }),
       ]);
-      if (!bundleRes.ok) throw new Error("Failed to load semester summary");
+
+      if (!bundleRes.ok) {
+        throw new Error("Failed to load semester summary");
+      }
+
       const bundle = await bundleRes.json();
-      const audit = auditRes.ok ? await auditRes.json() : { logs: [] };
+
+      const audit = auditRes.ok
+        ? await auditRes.json()
+        : { logs: [] };
+
       setViewedSummary({
         semester: bundle.semester,
         holidays: bundle.holidays ?? [],
@@ -192,7 +261,9 @@ export default function SemestersPage() {
         auditLogs: audit.logs ?? [],
       });
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : "Failed to load");
+      setFormError(
+        err instanceof Error ? err.message : "Failed to load"
+      );
     } finally {
       setBusy(false);
     }
@@ -204,17 +275,27 @@ export default function SemestersPage() {
     att: AttendanceRecord[]
   ) {
     if (!profile) return;
+
     const csv = generateAttendanceCsv({
       profile,
       semester: sem,
       occurrences: occs,
       attendanceRecords: att,
     });
-    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+
+    const blob = new Blob([csv], {
+      type: "text/csv;charset=utf-8;",
+    });
+
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
+
     a.href = url;
-    a.download = `attendance-${sem.name.replace(/[^a-zA-Z0-9_-]+/g, "-")}.csv`;
+    a.download = `attendance-${sem.name.replace(
+      /[^a-zA-Z0-9_-]+/g,
+      "-"
+    )}.csv`;
+
     a.click();
     URL.revokeObjectURL(url);
   }
@@ -228,32 +309,25 @@ export default function SemestersPage() {
       )
     : null;
 
-  const archivedSemesters = semesters.filter((s) => s.status === "archived");
+  const archivedSemesters = semesters.filter(
+    (semester) => semester.status === "archived"
+  );
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight">
-            Semesters &amp; Reports
-          </h1>
-          <p className="text-sm text-slate-500 dark:text-slate-400">
-            Semesters stay active until you end them. Past semesters are
-            preserved permanently.
-          </p>
-        </div>
-
-        {!activeSemester && (
-          <Button onClick={() => setCreateOpen(true)}>
-            <Plus className="h-4 w-4" />
-            Start New Semester
-          </Button>
-        )}
+      <div>
+        <h1 className="text-2xl font-semibold tracking-tight">
+          Semesters &amp; Reports
+        </h1>
+        <p className="text-sm text-slate-500 dark:text-slate-400">
+          Manage your active semester and archived academic records.
+        </p>
       </div>
 
-      {formError && <Alert variant="error">{formError}</Alert>}
+      {formError && (
+        <Alert variant="error">{formError}</Alert>
+      )}
 
-      {/* Active Semester Card */}
       {activeSemester && activeSummary ? (
         <Card>
           <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -261,13 +335,20 @@ export default function SemestersPage() {
               <span className="inline-flex items-center rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-medium text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 mb-1.5">
                 Active Semester
               </span>
-              <CardTitle className="text-lg">{activeSemester.name}</CardTitle>
+
+              <CardTitle className="text-lg">
+                {activeSemester.name}
+              </CardTitle>
+
               <CardDescription>
-                Started {formatReadableDate(activeSemester.startDate)} ·{" "}
-                {activeSemester.timezone} · Target{" "}
+                Started {formatReadableDate(activeSemester.startDate)}
+                {" · "}
+                {activeSemester.timezone}
+                {" · Target "}
                 {activeSemester.targetPercent}%
               </CardDescription>
             </div>
+
             <div className="flex flex-wrap gap-2">
               {profile && (
                 <>
@@ -285,6 +366,7 @@ export default function SemestersPage() {
                     <FileSpreadsheet className="h-4 w-4" />
                     Export CSV
                   </Button>
+
                   <Button
                     variant="outline"
                     size="sm"
@@ -302,6 +384,7 @@ export default function SemestersPage() {
                   </Button>
                 </>
               )}
+
               <Button
                 variant="danger"
                 size="sm"
@@ -312,7 +395,8 @@ export default function SemestersPage() {
               </Button>
             </div>
           </CardHeader>
-          <CardContent className="grid gap-3 sm:grid-cols-5 text-sm">
+
+          <CardContent className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5 text-sm">
             <div className="rounded-lg bg-slate-50 p-3 dark:bg-slate-800/50">
               <p className="text-xs text-slate-500">Overall</p>
               <p className="text-lg font-bold">
@@ -321,47 +405,66 @@ export default function SemestersPage() {
                   : "No data"}
               </p>
             </div>
+
             <div className="rounded-lg bg-slate-50 p-3 dark:bg-slate-800/50">
-              <p className="text-xs text-slate-500">Present / Absent</p>
+              <p className="text-xs text-slate-500">
+                Present / Absent
+              </p>
               <p className="text-lg font-bold">
                 {activeSummary.present} / {activeSummary.absent}
               </p>
             </div>
+
             <div className="rounded-lg bg-slate-50 p-3 dark:bg-slate-800/50">
-              <p className="text-xs text-slate-500">Unmarked (Ended)</p>
+              <p className="text-xs text-slate-500">
+                Unmarked (Ended)
+              </p>
               <p className="text-lg font-bold text-amber-600">
                 {activeSummary.unmarkedEnded}
               </p>
             </div>
+
             <div className="rounded-lg bg-slate-50 p-3 dark:bg-slate-800/50">
-              <p className="text-xs text-slate-500">Extra / Cancelled</p>
+              <p className="text-xs text-slate-500">
+                Extra / Cancelled
+              </p>
               <p className="text-lg font-bold">
                 {activeSummary.extraCount} / {activeSummary.cancelled}
               </p>
             </div>
+
             <div className="rounded-lg bg-slate-50 p-3 dark:bg-slate-800/50">
               <p className="text-xs text-slate-500">Holidays</p>
-              <p className="text-lg font-bold">{holidays.length}</p>
+              <p className="text-lg font-bold">
+                {holidays.length}
+              </p>
             </div>
           </CardContent>
         </Card>
       ) : (
         <Card>
-          <CardContent className="py-8 text-center space-y-2.5">
+          <CardContent className="py-7 text-center space-y-2.5">
             <FolderArchive className="mx-auto h-9 w-9 text-indigo-600" />
-            <p className="font-semibold">No active semester right now</p>
-            <p className="text-xs text-slate-500 max-w-md mx-auto">
-              Start a new semester to set up your timetable and begin fresh
-              attendance tracking without affecting archived records.
+
+            <p className="font-semibold">
+              No active semester
             </p>
-            <Button size="sm" onClick={() => setCreateOpen(true)}>
+
+            <p className="text-xs text-slate-500 max-w-md mx-auto">
+              Start a semester to begin attendance tracking.
+            </p>
+
+            <Button
+              size="sm"
+              onClick={() => setCreateOpen(true)}
+            >
+              <Plus className="h-4 w-4" />
               Start New Semester
             </Button>
           </CardContent>
         </Card>
       )}
 
-      {/* Viewed Ended/Archived Semester Summary */}
       {viewedSummary && summaryData && (
         <Card className="border-indigo-200 dark:border-indigo-900">
           <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -370,12 +473,16 @@ export default function SemestersPage() {
                 Semester Summary: {viewedSummary.semester.name}
               </CardTitle>
               <CardDescription>
-                Started {formatReadableDate(viewedSummary.semester.startDate)}
+                Started{" "}
+                {formatReadableDate(viewedSummary.semester.startDate)}
                 {viewedSummary.semester.endedAt
-                  ? ` · Ended ${formatReadableDate(viewedSummary.semester.endedAt.slice(0, 10))}`
+                  ? ` · Ended ${formatReadableDate(
+                      viewedSummary.semester.endedAt.slice(0, 10)
+                    )}`
                   : ""}
               </CardDescription>
             </div>
+
             <div className="flex flex-wrap gap-2">
               {profile && (
                 <>
@@ -393,6 +500,7 @@ export default function SemestersPage() {
                     <Download className="h-4 w-4" />
                     CSV
                   </Button>
+
                   <Button
                     variant="outline"
                     size="sm"
@@ -410,23 +518,30 @@ export default function SemestersPage() {
                   </Button>
                 </>
               )}
+
               <Link
                 href="/history"
-                onClick={() => selectSemesterId(viewedSummary.semester.id)}
+                onClick={() =>
+                  selectSemesterId(viewedSummary.semester.id)
+                }
               >
                 <Button variant="outline" size="sm">
                   Open History / Correct
                 </Button>
               </Link>
-              {!activeSemester && (
-                <Button size="sm" onClick={() => setCreateOpen(true)}>
-                  Start New Semester
-                </Button>
-              )}
+
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => setViewedSummary(null)}
+              >
+                Close Summary
+              </Button>
             </div>
           </CardHeader>
+
           <CardContent className="space-y-4">
-            <div className="grid gap-3 sm:grid-cols-6 text-xs">
+            <div className="grid gap-3 grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 text-xs">
               <div className="rounded-lg border border-slate-200 p-2.5 dark:border-slate-800">
                 <p className="text-slate-500">Overall</p>
                 <p className="text-base font-bold mt-0.5">
@@ -435,30 +550,35 @@ export default function SemestersPage() {
                     : "No data"}
                 </p>
               </div>
+
               <div className="rounded-lg border border-slate-200 p-2.5 dark:border-slate-800">
                 <p className="text-slate-500">Present</p>
                 <p className="text-base font-bold text-emerald-600 mt-0.5">
                   {summaryData.present}
                 </p>
               </div>
+
               <div className="rounded-lg border border-slate-200 p-2.5 dark:border-slate-800">
                 <p className="text-slate-500">Absent</p>
                 <p className="text-base font-bold text-red-600 mt-0.5">
                   {summaryData.absent}
                 </p>
               </div>
+
               <div className="rounded-lg border border-slate-200 p-2.5 dark:border-slate-800">
                 <p className="text-slate-500">Unmarked</p>
                 <p className="text-base font-bold text-amber-600 mt-0.5">
                   {summaryData.unmarkedEnded}
                 </p>
               </div>
+
               <div className="rounded-lg border border-slate-200 p-2.5 dark:border-slate-800">
                 <p className="text-slate-500">Extra / Cancelled</p>
                 <p className="text-base font-bold mt-0.5">
                   {summaryData.extraCount} / {summaryData.cancelled}
                 </p>
               </div>
+
               <div className="rounded-lg border border-slate-200 p-2.5 dark:border-slate-800">
                 <p className="text-slate-500">Holidays</p>
                 <p className="text-base font-bold mt-0.5">
@@ -467,50 +587,65 @@ export default function SemestersPage() {
               </div>
             </div>
 
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead className="border-y border-slate-200 text-slate-500 dark:border-slate-800">
-                  <tr>
-                    <th className="py-2 pr-3 font-medium">Class / Subject</th>
-                    <th className="py-2 px-3 font-medium">Present</th>
-                    <th className="py-2 px-3 font-medium">Absent</th>
-                    <th className="py-2 px-3 font-medium">Unmarked</th>
-                    <th className="py-2 px-3 font-medium">Cancelled</th>
-                    <th className="py-2 pl-3 font-medium text-right">
-                      Percentage
-                    </th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                  {summaryData.subjects.map((sub) => (
-                    <tr key={sub.subjectId}>
-                      <td className="py-2 pr-3 font-medium">
-                        {sub.subjectName}
-                      </td>
-                      <td className="py-2 px-3">{sub.present}</td>
-                      <td className="py-2 px-3">{sub.absent}</td>
-                      <td className="py-2 px-3">{sub.unmarkedEnded}</td>
-                      <td className="py-2 px-3">{sub.cancelled}</td>
-                      <td className="py-2 pl-3 text-right font-semibold">
-                        {sub.projection.percentage !== null
-                          ? `${sub.projection.percentage}%`
-                          : "—"}
-                      </td>
+            {summaryData.subjects.length > 0 && (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="border-y border-slate-200 text-slate-500 dark:border-slate-800">
+                    <tr>
+                      <th className="py-2 pr-3 font-medium">
+                        Class / Subject
+                      </th>
+                      <th className="py-2 px-3 font-medium">
+                        Present
+                      </th>
+                      <th className="py-2 px-3 font-medium">
+                        Absent
+                      </th>
+                      <th className="py-2 px-3 font-medium">
+                        Unmarked
+                      </th>
+                      <th className="py-2 px-3 font-medium">
+                        Cancelled
+                      </th>
+                      <th className="py-2 pl-3 font-medium text-right">
+                        Percentage
+                      </th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                  </thead>
+
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                    {summaryData.subjects.map((sub) => (
+                      <tr key={sub.subjectId}>
+                        <td className="py-2 pr-3 font-medium">
+                          {sub.subjectName}
+                        </td>
+                        <td className="py-2 px-3">{sub.present}</td>
+                        <td className="py-2 px-3">{sub.absent}</td>
+                        <td className="py-2 px-3">{sub.unmarkedEnded}</td>
+                        <td className="py-2 px-3">{sub.cancelled}</td>
+                        <td className="py-2 pl-3 text-right font-semibold">
+                          {sub.projection.percentage !== null
+                            ? `${sub.projection.percentage}%`
+                            : "—"}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
 
             {viewedSummary.auditLogs.length > 0 && (
               <div className="pt-2 border-t border-slate-200 dark:border-slate-800">
                 <p className="text-xs font-semibold mb-2">
                   Audit Trail ({viewedSummary.auditLogs.length})
                 </p>
+
                 <div className="space-y-1 max-h-36 overflow-y-auto text-xs text-slate-500">
                   {viewedSummary.auditLogs.map((log) => (
                     <p key={log.id}>
-                      {log.createdAt.slice(0, 16).replace("T", " ")} ·{" "}
+                      {log.createdAt.slice(0, 16).replace("T", " ")}
+                      {" · "}
                       <strong>{log.action}</strong>
                       {log.reason ? ` — ${log.reason}` : ""}
                     </p>
@@ -522,21 +657,18 @@ export default function SemestersPage() {
         </Card>
       )}
 
-      {/* Past / Archived Semesters List */}
-      <Card>
-        <CardHeader>
-          <CardTitle>Past Semesters</CardTitle>
-          <CardDescription>
-            Archived semesters remain read-only by default; explicit corrections
-            are logged in the audit trail.
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          {archivedSemesters.length === 0 ? (
-            <p className="text-sm text-slate-500 py-4">
-              No archived semesters yet.
-            </p>
-          ) : (
+      {/* Do not render an empty archived semester card. */}
+
+      {archivedSemesters.length > 0 && (
+        <Card>
+          <CardHeader>
+            <CardTitle>Past Semesters</CardTitle>
+            <CardDescription>
+              Archived records are preserved and corrections are audit logged.
+            </CardDescription>
+          </CardHeader>
+
+          <CardContent>
             <div className="space-y-2.5">
               {archivedSemesters.map((sem) => (
                 <div
@@ -548,10 +680,13 @@ export default function SemestersPage() {
                     <p className="text-xs text-slate-500">
                       Started {formatReadableDate(sem.startDate)}
                       {sem.endedAt
-                        ? ` · Ended ${formatReadableDate(sem.endedAt.slice(0, 10))}`
+                        ? ` · Ended ${formatReadableDate(
+                            sem.endedAt.slice(0, 10)
+                          )}`
                         : ""}
                     </p>
                   </div>
+
                   <Button
                     variant="outline"
                     size="sm"
@@ -563,110 +698,142 @@ export default function SemestersPage() {
                 </div>
               ))}
             </div>
-          )}
-        </CardContent>
-      </Card>
+          </CardContent>
+        </Card>
+      )}
 
-      {/* Start New Semester Modal (NO planned end-date field) */}
-      <Dialog open={createOpen} onOpenChange={setCreateOpen}>
+      <Dialog
+        open={createOpen}
+        onOpenChange={(open) => {
+          if (!busy) setCreateOpen(open);
+        }}
+      >
         <DialogContent>
           <DialogTitle>Start New Semester</DialogTitle>
           <DialogDescription>
-            Your semester remains active until you manually select End Semester.
-            Past start dates are allowed.
+            Past start dates are allowed. The semester remains active
+            until you end it.
           </DialogDescription>
-          <form onSubmit={handleCreateSemester} className="mt-4 space-y-3.5">
-            <div>
-              <FieldLabel htmlFor="sem-name">Semester name</FieldLabel>
-              <Input
-                id="sem-name"
-                required
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="Semester 6"
-              />
-            </div>
-            <div className="grid grid-cols-2 gap-3">
+
+          <form
+            onSubmit={handleCreateSemester}
+            className="mt-4 space-y-3.5"
+          >
+            <fieldset disabled={busy} className="space-y-3.5">
               <div>
-                <FieldLabel htmlFor="sem-start">Start date</FieldLabel>
+                <FieldLabel htmlFor="sem-name">
+                  Semester name
+                </FieldLabel>
                 <Input
-                  id="sem-start"
-                  type="date"
+                  id="sem-name"
                   required
-                  value={startDate}
-                  onChange={(e) => setStartDate(e.target.value)}
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder="Semester 6"
                 />
               </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <FieldLabel htmlFor="sem-start">
+                    Start date
+                  </FieldLabel>
+                  <Input
+                    id="sem-start"
+                    type="date"
+                    required
+                    value={startDate}
+                    onChange={(e) => setStartDate(e.target.value)}
+                  />
+                </div>
+
+                <div>
+                  <FieldLabel htmlFor="sem-target">
+                    Target (%)
+                  </FieldLabel>
+                  <Input
+                    id="sem-target"
+                    type="number"
+                    min={1}
+                    max={100}
+                    required
+                    value={targetPercent}
+                    onChange={(e) =>
+                      setTargetPercent(Number(e.target.value))
+                    }
+                  />
+                </div>
+              </div>
+
               <div>
-                <FieldLabel htmlFor="sem-target">Target (%)</FieldLabel>
+                <FieldLabel htmlFor="sem-tz">
+                  Semester timezone
+                </FieldLabel>
                 <Input
-                  id="sem-target"
-                  type="number"
-                  min={1}
-                  max={100}
+                  id="sem-tz"
                   required
-                  value={targetPercent}
-                  onChange={(e) => setTargetPercent(Number(e.target.value))}
+                  value={timezone}
+                  onChange={(e) => setTimezone(e.target.value)}
                 />
               </div>
-            </div>
-            <div>
-              <FieldLabel htmlFor="sem-tz">Semester timezone</FieldLabel>
-              <Input
-                id="sem-tz"
-                required
-                value={timezone}
-                onChange={(e) => setTimezone(e.target.value)}
-              />
-            </div>
-            <div>
-              <FieldLabel>Weekly off days</FieldLabel>
-              <div className="flex flex-wrap gap-1.5">
-                {DAYS.map((d) => {
-                  const active = weeklyOffDays.includes(d.value);
-                  return (
-                    <button
-                      key={d.value}
-                      type="button"
-                      onClick={() =>
-                        setWeeklyOffDays((prev) =>
+
+              <div>
+                <FieldLabel>Additional weekly off days</FieldLabel>
+
+                <div className="grid grid-cols-6 gap-1.5">
+                  {DAYS.map((day) => {
+                    const active = weeklyOffDays.includes(day.value);
+
+                    return (
+                      <button
+                        key={day.value}
+                        type="button"
+                        aria-pressed={active}
+                        disabled={!active && weeklyOffDays.length >= 6}
+                        onClick={() => toggleWeeklyOff(day.value)}
+                        className={`h-9 rounded-md border text-xs font-medium transition-colors disabled:opacity-40 ${
                           active
-                            ? prev.filter((x) => x !== d.value)
-                            : [...prev, d.value]
-                        )
-                      }
-                      className={`rounded-md border px-2.5 py-1 text-xs font-medium ${
-                        active
-                          ? "border-indigo-600 bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300"
-                          : "border-slate-200 text-slate-600 dark:border-slate-700 dark:text-slate-300"
-                      }`}
-                    >
-                      {d.label}
-                    </button>
-                  );
-                })}
+                            ? "border-indigo-600 bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300"
+                            : "border-slate-200 text-slate-600 dark:border-slate-700 dark:text-slate-300"
+                        }`}
+                      >
+                        {day.label}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
-            </div>
-            <div className="flex justify-end gap-2 pt-2">
-              <Button variant="outline" onClick={() => setCreateOpen(false)}>
-                Cancel
-              </Button>
-              <Button type="submit" disabled={busy}>
-                {busy ? "Creating..." : "Create Semester"}
-              </Button>
-            </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => setCreateOpen(false)}
+                >
+                  Cancel
+                </Button>
+                <Button type="submit" disabled={busy}>
+                  {busy ? "Creating..." : "Create Semester"}
+                </Button>
+              </div>
+            </fieldset>
           </form>
         </DialogContent>
       </Dialog>
 
-      {/* End Semester Confirmation Modal */}
-      <Dialog open={endConfirmOpen} onOpenChange={setEndConfirmOpen}>
+      <Dialog
+        open={endConfirmOpen}
+        onOpenChange={(open) => {
+          if (!busy) setEndConfirmOpen(open);
+        }}
+      >
         <DialogContent>
           <DialogTitle>End {activeSemester?.name}?</DialogTitle>
           <DialogDescription>
-            Ending a semester archives all timetable and attendance records,
-            stops future reminders, and shows your final summary.
+            Ending a semester archives all timetable and attendance
+            records, stops future reminders, and shows your final summary.
           </DialogDescription>
+
           <div className="mt-3 space-y-2.5">
             {pendingCount > 0 && (
               <Alert variant="warning">
@@ -674,20 +841,23 @@ export default function SemestersPage() {
                 mutation{pendingCount === 1 ? "" : "s"}.{" "}
                 {isOnline
                   ? "We will sync them before archiving so nothing is lost."
-                  : "You are offline — reconnect before ending your semester so local changes are saved."}
+                  : "Reconnect before ending your semester so local changes are saved."}
               </Alert>
             )}
+
             {(activeSummary?.unmarkedEnded ?? 0) > 0 && (
               <Alert variant="warning">
-                There are{" "}
-                <strong>{activeSummary?.unmarkedEnded}</strong> ended class
-                {activeSummary?.unmarkedEnded === 1 ? "" : "es"} still Unmarked.
-                They will remain Unmarked in your archived summary.
+                There are <strong>{activeSummary?.unmarkedEnded}</strong>{" "}
+                ended class
+                {activeSummary?.unmarkedEnded === 1 ? "" : "es"} still
+                Unmarked. They will remain Unmarked in your archived summary.
               </Alert>
             )}
+
             <div className="flex justify-end gap-2 pt-2">
               <Button
                 variant="outline"
+                disabled={busy}
                 onClick={() => setEndConfirmOpen(false)}
               >
                 Cancel

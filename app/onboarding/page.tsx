@@ -3,7 +3,6 @@
 import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-
 import {
   UserRound,
   GraduationCap,
@@ -11,19 +10,9 @@ import {
   CheckCircle2,
   Loader2,
 } from "lucide-react";
-
-import {
-  useAppData,
-} from "@/components/providers/AppDataProvider";
-
-import {
-  AUTH_PREVIEW_ONLY,
-} from "@/lib/auth/client";
-
-import {
-  getTodayDateString,
-} from "@/lib/dates/timezone";
-
+import { useAppData } from "@/components/providers/AppDataProvider";
+import { AUTH_PREVIEW_ONLY } from "@/lib/auth/client";
+import { getTodayDateString } from "@/lib/dates/timezone";
 import {
   Alert,
   Button,
@@ -37,7 +26,6 @@ import {
 } from "@/components/ui/primitives";
 
 const DAYS = [
-  { value: 0, label: "Sun" },
   { value: 1, label: "Mon" },
   { value: 2, label: "Tue" },
   { value: 3, label: "Wed" },
@@ -46,20 +34,18 @@ const DAYS = [
   { value: 6, label: "Sat" },
 ];
 
+const DEFAULT_OFF_DAY = 0;
+
 export default function OnboardingPage() {
   if (AUTH_PREVIEW_ONLY) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-slate-50 px-4 py-10 dark:bg-slate-950">
         <Card className="w-full max-w-md">
           <CardHeader>
-            <CardTitle>
-              Authentication preview
-            </CardTitle>
-
+            <CardTitle>Authentication preview</CardTitle>
             <CardDescription>
-              Academic onboarding is disabled
-              during authentication preview
-              testing.
+              Academic onboarding is disabled during
+              authentication preview testing.
             </CardDescription>
           </CardHeader>
 
@@ -92,15 +78,11 @@ function AcademicOnboarding() {
   } = useAppData();
 
   React.useEffect(() => {
-    if (loading || authError) {
-      return;
-    }
+    if (loading || authError) return;
 
     if (!userId) {
       router.replace("/login");
-    } else if (
-      profile?.onboardingStep === "completed"
-    ) {
+    } else if (profile?.onboardingStep === "completed") {
       router.replace("/today");
     }
   }, [
@@ -111,21 +93,11 @@ function AcademicOnboarding() {
     router,
   ]);
 
-  if (
-    authError ||
-    (
-      !loading &&
-      userId &&
-      !profile &&
-      syncError
-    )
-  ) {
+  if (authError || (!loading && userId && !profile && syncError)) {
     return (
       <div className="min-h-screen flex items-center justify-center px-4">
         <div className="w-full max-w-md space-y-4">
-          <Alert variant="error">
-            {authError ?? syncError}
-          </Alert>
+          <Alert variant="error">{authError ?? syncError}</Alert>
 
           <Button
             type="button"
@@ -159,9 +131,6 @@ function AcademicOnboarding() {
     );
   }
 
-  // Keep compatibility with older saved
-  // onboarding states without showing
-  // the removed timetable step.
   const step =
     profile.onboardingStep === "password" ||
     profile.onboardingStep === "profile"
@@ -191,100 +160,64 @@ function AcademicOnboardingForm({
     isOnline,
   } = useAppData();
 
-  const [error, setError] =
-    React.useState<string | null>(null);
+  const [error, setError] = React.useState<string | null>(null);
+  const [busy, setBusy] = React.useState(false);
+  const requestInProgress = React.useRef(false);
 
-  const [busy, setBusy] =
-    React.useState(false);
+  const [displayName, setDisplayName] = React.useState(
+    profile?.displayName ?? ""
+  );
 
-  const requestInProgress =
-    React.useRef(false);
+  const [college, setCollege] = React.useState(
+    profile?.college ?? ""
+  );
 
-  // Step 1: Student profile
+  const [course, setCourse] = React.useState(
+    profile?.course ?? ""
+  );
 
-  const [displayName, setDisplayName] =
-    React.useState(
-      profile?.displayName ?? ""
-    );
+  const [batchSection, setBatchSection] = React.useState(
+    profile?.batchSection ?? ""
+  );
 
-  const [college, setCollege] =
-    React.useState(
-      profile?.college ?? ""
-    );
-
-  const [course, setCourse] =
-    React.useState(
-      profile?.course ?? ""
-    );
-
-  const [batchSection, setBatchSection] =
-    React.useState(
-      profile?.batchSection ?? ""
-    );
-
-  const [timezone, setTimezone] =
-    React.useState(() => {
-      if (
-        profile?.timezone &&
-        profile.timezone !== "UTC"
-      ) {
-        return profile.timezone;
-      }
-
-      return (
-        Intl.DateTimeFormat()
-          .resolvedOptions()
-          .timeZone || "UTC"
-      );
-    });
-
-  // Step 2: Semester setup
-
-  const [semName, setSemName] =
-    React.useState(
-      activeSemester?.name ??
-        "Fall / Winter Semester"
-    );
-
-  const [semStartDate, setSemStartDate] =
-    React.useState(
-      () =>
-        activeSemester?.startDate ??
-        getTodayDateString(timezone)
-    );
-
-  const [targetPercent, setTargetPercent] =
-    React.useState(
-      activeSemester?.targetPercent ??
-        profile?.defaultTargetPercent ??
-        75
-    );
-
-  const [weeklyOffDays, setWeeklyOffDays] =
-    React.useState<number[]>(
-      activeSemester?.weeklyOffDays ?? [0]
-    );
-
-  const stepNumber =
-    step === "profile" ? 1 : 2;
-
-  async function runOperation(
-    action: () => Promise<void>
-  ) {
-    if (requestInProgress.current) {
-      return;
+  const [timezone, setTimezone] = React.useState(() => {
+    if (profile?.timezone && profile.timezone !== "UTC") {
+      return profile.timezone;
     }
 
-    if (!isOnline) {
-      setError(
-        "Connect to the internet to complete onboarding."
-      );
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+  });
 
+  const [semName, setSemName] = React.useState(
+    activeSemester?.name ?? "Fall / Winter Semester"
+  );
+
+  const [semStartDate, setSemStartDate] = React.useState(
+    () => activeSemester?.startDate ?? getTodayDateString(timezone)
+  );
+
+  const [targetPercent, setTargetPercent] = React.useState(
+    activeSemester?.targetPercent ??
+      profile?.defaultTargetPercent ??
+      75
+  );
+
+  // Sunday is stored internally but never shown
+  // as a selectable day in this form.
+  const [weeklyOffDays, setWeeklyOffDays] =
+    React.useState<number[]>([DEFAULT_OFF_DAY]);
+
+  const stepNumber = step === "profile" ? 1 : 2;
+
+  async function runOperation(action: () => Promise<void>) {
+    if (requestInProgress.current) return;
+
+    if (!isOnline) {
+      setError("Connect to the internet to complete onboarding.");
       return;
     }
 
     requestInProgress.current = true;
-
     setBusy(true);
     setError(null);
 
@@ -308,29 +241,19 @@ function AcademicOnboardingForm({
     body: unknown,
     fallback: string
   ) {
-    const response = await accountFetch(
-      url,
-      {
-        method,
+    const response = await accountFetch(url, {
+      method,
+      headers:
+        body !== undefined
+          ? { "Content-Type": "application/json" }
+          : undefined,
+      body:
+        body !== undefined
+          ? JSON.stringify(body)
+          : undefined,
+    });
 
-        headers:
-          body !== undefined
-            ? {
-                "Content-Type":
-                  "application/json",
-              }
-            : undefined,
-
-        body:
-          body !== undefined
-            ? JSON.stringify(body)
-            : undefined,
-      }
-    );
-
-    const result = await response
-      .json()
-      .catch(() => null);
+    const result = await response.json().catch(() => null);
 
     if (!response.ok) {
       throw new Error(
@@ -343,9 +266,7 @@ function AcademicOnboardingForm({
     return result;
   }
 
-  async function submitProfile(
-    event: React.FormEvent
-  ) {
+  async function submitProfile(event: React.FormEvent) {
     event.preventDefault();
 
     await runOperation(async () => {
@@ -354,19 +275,11 @@ function AcademicOnboardingForm({
         "PATCH",
         {
           displayName: displayName.trim(),
-
           college: college.trim(),
-
           course: course.trim(),
-
-          batchSection:
-            batchSection.trim() || null,
-
+          batchSection: batchSection.trim() || null,
           timezone: timezone.trim(),
-
-          defaultTargetPercent:
-            targetPercent,
-
+          defaultTargetPercent: targetPercent,
           onboardingStep: "semester",
         },
         "Failed to save your profile."
@@ -376,43 +289,26 @@ function AcademicOnboardingForm({
     });
   }
 
-  async function submitSemester(
-    event: React.FormEvent
-  ) {
+  async function submitSemester(event: React.FormEvent) {
     event.preventDefault();
 
     await runOperation(async () => {
-      // Read the current server state before
-      // creating a semester. This also handles
-      // users who already completed semester
-      // creation but did not finish onboarding.
+      const existing = await apiRequest(
+        "/api/semesters",
+        "GET",
+        undefined,
+        "Failed to check your semesters."
+      );
 
-      const existing =
-        await apiRequest(
-          "/api/semesters",
-          "GET",
-          undefined,
-          "Failed to check your semesters."
-        );
-
-      if (
-        !Array.isArray(existing?.semesters)
-      ) {
-        throw new Error(
-          "Unable to verify your existing semesters."
-        );
+      if (!Array.isArray(existing?.semesters)) {
+        throw new Error("Unable to verify your existing semesters.");
       }
 
-      const semesters =
-        existing.semesters as {
-          status: string;
-        }[];
+      const semesters = existing.semesters as { status: string }[];
 
-      const alreadyHasActiveSemester =
-        semesters.some(
-          (semester) =>
-            semester.status === "active"
-        );
+      const alreadyHasActiveSemester = semesters.some(
+        (semester) => semester.status === "active"
+      );
 
       if (!alreadyHasActiveSemester) {
         await apiRequest(
@@ -420,53 +316,39 @@ function AcademicOnboardingForm({
           "POST",
           {
             name: semName.trim(),
-
             startDate: semStartDate,
-
             timezone: timezone.trim(),
-
-            weeklyOffDays,
-
-            targetPercent:
-              Number(targetPercent),
+            weeklyOffDays: Array.from(
+              new Set([DEFAULT_OFF_DAY, ...weeklyOffDays])
+            ).sort((a, b) => a - b),
+            targetPercent: Number(targetPercent),
           },
           "Failed to create your semester."
         );
       }
 
-      // The existing semester repository may
-      // set onboardingStep to "timetable".
-      // Complete onboarding immediately,
-      // without requiring a timetable.
-
       await apiRequest(
         "/api/profile",
         "PATCH",
-        {
-          onboardingStep: "completed",
-        },
+        { onboardingStep: "completed" },
         "Your semester is available, but onboarding could not be completed. Please retry."
       );
 
       await syncNow();
-
-      // Start the dashboard with fresh
-      // account-scoped application state.
       window.location.replace("/today");
     });
   }
 
   function toggleWeeklyOff(day: number) {
+    if (day < 1 || day > 6) return;
+
     setWeeklyOffDays((previous) => {
       if (previous.includes(day)) {
-        return previous.filter(
-          (value) => value !== day
-        );
+        return previous.filter((value) => value !== day);
       }
 
-      if (previous.length >= 6) {
-        return previous;
-      }
+      // Keep at least one teaching day.
+      if (previous.length >= 6) return previous;
 
       return [...previous, day];
     });
@@ -475,11 +357,8 @@ function AcademicOnboardingForm({
   return (
     <div className="min-h-screen bg-slate-50 px-4 py-8 dark:bg-slate-950 sm:py-12">
       <div className="mx-auto max-w-xl space-y-6">
-
         <div className="flex items-center justify-between">
-
           <div className="flex items-center gap-3">
-
             <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-indigo-600 text-sm font-bold text-white">
               SM
             </div>
@@ -488,7 +367,6 @@ function AcademicOnboardingForm({
               <h1 className="text-base font-semibold tracking-tight">
                 Study Management
               </h1>
-
               <p className="text-xs text-slate-500 dark:text-slate-400">
                 Let&apos;s get you started
               </p>
@@ -500,32 +378,24 @@ function AcademicOnboardingForm({
             variant="ghost"
             size="sm"
             disabled={busy}
-            onClick={() =>
-              void signOutSafely()
-            }
+            onClick={() => void signOutSafely()}
           >
             Sign out
           </Button>
         </div>
-
-        {/* Two-step progress indicator */}
 
         <div className="space-y-3">
           <div className="flex items-center justify-between">
             <p className="text-xs font-medium uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
               Step {stepNumber} of 2
             </p>
-
             <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
-              {stepNumber === 1
-                ? "50%"
-                : "100%"}
+              {stepNumber === 1 ? "50%" : "100%"}
             </p>
           </div>
 
           <div className="grid grid-cols-2 gap-2">
             <div className="h-1.5 rounded-full bg-indigo-600 dark:bg-indigo-500" />
-
             <div
               className={`h-1.5 rounded-full ${
                 step === "semester"
@@ -536,9 +406,7 @@ function AcademicOnboardingForm({
           </div>
 
           <div className="grid grid-cols-2 gap-3">
-
             <div className="flex items-center gap-2">
-
               {step === "semester" ? (
                 <CheckCircle2 className="h-4 w-4 text-emerald-500" />
               ) : (
@@ -551,7 +419,6 @@ function AcademicOnboardingForm({
             </div>
 
             <div className="flex items-center gap-2">
-
               <GraduationCap
                 className={`h-4 w-4 ${
                   step === "semester"
@@ -559,7 +426,6 @@ function AcademicOnboardingForm({
                     : "text-slate-400"
                 }`}
               />
-
               <span
                 className={`text-xs font-medium ${
                   step === "semester"
@@ -575,68 +441,44 @@ function AcademicOnboardingForm({
 
         {!isOnline && (
           <Alert variant="warning">
-            Connect to the internet to
-            complete your account setup.
+            Connect to the internet to complete your account setup.
           </Alert>
         )}
 
-        {error && (
-          <Alert variant="error">
-            {error}
-          </Alert>
-        )}
+        {error && <Alert variant="error">{error}</Alert>}
 
         {!error && syncError && (
-          <Alert variant="warning">
-            {syncError}
-          </Alert>
+          <Alert variant="warning">{syncError}</Alert>
         )}
-
-        {/* Step 1: Student profile */}
 
         {step === "profile" && (
           <Card>
             <CardHeader className="space-y-3">
-
               <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-indigo-50 dark:bg-indigo-950/60">
                 <UserRound className="h-6 w-6 text-indigo-600 dark:text-indigo-400" />
               </div>
-
               <div className="space-y-1">
                 <CardTitle className="text-xl">
                   Tell us about yourself
                 </CardTitle>
-
                 <CardDescription>
-                  Personalize your academic
-                  workspace and attendance
-                  reports.
+                  Personalize your academic workspace and attendance reports.
                 </CardDescription>
               </div>
             </CardHeader>
 
             <CardContent>
               <form onSubmit={submitProfile}>
-                <fieldset
-                  disabled={busy}
-                  className="space-y-5"
-                >
+                <fieldset disabled={busy} className="space-y-5">
                   <div>
-                    <FieldLabel htmlFor="onb-name">
-                      Full name
-                    </FieldLabel>
-
+                    <FieldLabel htmlFor="onb-name">Full name</FieldLabel>
                     <Input
                       id="onb-name"
                       required
                       maxLength={80}
                       autoComplete="name"
                       value={displayName}
-                      onChange={(event) =>
-                        setDisplayName(
-                          event.target.value
-                        )
-                      }
+                      onChange={(event) => setDisplayName(event.target.value)}
                       placeholder="Enter your full name"
                     />
                   </div>
@@ -645,39 +487,28 @@ function AcademicOnboardingForm({
                     <FieldLabel htmlFor="onb-college">
                       College / Institution
                     </FieldLabel>
-
                     <Input
                       id="onb-college"
                       required
                       maxLength={120}
                       value={college}
-                      onChange={(event) =>
-                        setCollege(
-                          event.target.value
-                        )
-                      }
+                      onChange={(event) => setCollege(event.target.value)}
                       placeholder="Enter your college name"
                     />
                   </div>
 
                   <div className="grid gap-4 sm:grid-cols-2">
-
                     <div>
                       <FieldLabel htmlFor="onb-course">
                         Course / Program
                       </FieldLabel>
-
                       <Input
                         id="onb-course"
                         required
                         maxLength={120}
                         value={course}
-                        onChange={(event) =>
-                          setCourse(
-                            event.target.value
-                          )
-                        }
-                        placeholder="B.Tech Computer Science"
+                        onChange={(event) => setCourse(event.target.value)}
+                        placeholder="BCA"
                       />
                     </div>
 
@@ -685,41 +516,27 @@ function AcademicOnboardingForm({
                       <FieldLabel htmlFor="onb-batch">
                         Batch / Section (optional)
                       </FieldLabel>
-
                       <Input
                         id="onb-batch"
                         maxLength={40}
                         value={batchSection}
-                        onChange={(event) =>
-                          setBatchSection(
-                            event.target.value
-                          )
-                        }
-                        placeholder="CSE-A"
+                        onChange={(event) => setBatchSection(event.target.value)}
+                        placeholder="Batch A"
                       />
                     </div>
                   </div>
 
                   <div>
-                    <FieldLabel htmlFor="onb-timezone">
-                      Timezone
-                    </FieldLabel>
-
+                    <FieldLabel htmlFor="onb-timezone">Timezone</FieldLabel>
                     <Input
                       id="onb-timezone"
                       required
                       value={timezone}
-                      onChange={(event) =>
-                        setTimezone(
-                          event.target.value
-                        )
-                      }
+                      onChange={(event) => setTimezone(event.target.value)}
                       placeholder="Asia/Kolkata"
                     />
-
                     <p className="mt-1.5 text-xs text-slate-400 dark:text-slate-500">
-                      Used for accurate class
-                      timings and reminders.
+                      Used for accurate class timings and reminders.
                     </p>
                   </div>
 
@@ -747,12 +564,9 @@ function AcademicOnboardingForm({
           </Card>
         )}
 
-        {/* Step 2: Semester setup */}
-
         {step === "semester" && (
           <Card>
             <CardHeader className="space-y-3">
-
               <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-indigo-50 dark:bg-indigo-950/60">
                 <GraduationCap className="h-6 w-6 text-indigo-600 dark:text-indigo-400" />
               </div>
@@ -763,7 +577,6 @@ function AcademicOnboardingForm({
                     ? "You're almost ready"
                     : "Set up your semester"}
                 </CardTitle>
-
                 <CardDescription>
                   {activeSemester
                     ? "Your semester is already available. Finish setup to open your dashboard."
@@ -774,20 +587,12 @@ function AcademicOnboardingForm({
 
             <CardContent>
               <form onSubmit={submitSemester}>
-                <fieldset
-                  disabled={busy}
-                  className="space-y-5"
-                >
+                <fieldset disabled={busy} className="space-y-5">
                   {activeSemester ? (
-                    <Alert
-                      variant="success"
-                      title="Semester created"
-                    >
+                    <Alert variant="success" title="Semester created">
                       {activeSemester.name}
-
                       <p className="mt-1 text-xs">
-                        Start date:{" "}
-                        {activeSemester.startDate}
+                        Start date: {activeSemester.startDate}
                       </p>
                     </Alert>
                   ) : (
@@ -796,18 +601,13 @@ function AcademicOnboardingForm({
                         <FieldLabel htmlFor="onb-sem-name">
                           Semester name
                         </FieldLabel>
-
                         <Input
                           id="onb-sem-name"
                           required
                           maxLength={80}
                           value={semName}
-                          onChange={(event) =>
-                            setSemName(
-                              event.target.value
-                            )
-                          }
-                          placeholder="Semester 5"
+                          onChange={(event) => setSemName(event.target.value)}
+                          placeholder="Semester 4"
                         />
                       </div>
 
@@ -815,33 +615,23 @@ function AcademicOnboardingForm({
                         <FieldLabel htmlFor="onb-sem-start">
                           Semester start date
                         </FieldLabel>
-
                         <Input
                           id="onb-sem-start"
                           type="date"
                           required
                           value={semStartDate}
-                          onChange={(event) =>
-                            setSemStartDate(
-                              event.target.value
-                            )
-                          }
+                          onChange={(event) => setSemStartDate(event.target.value)}
                         />
-
                         <p className="mt-1.5 text-xs text-slate-400 dark:text-slate-500">
-                          You can select a past
-                          date if your semester
-                          has already started.
+                          Past start dates are allowed.
                         </p>
                       </div>
 
                       <div className="grid gap-4 sm:grid-cols-2">
-
                         <div>
                           <FieldLabel htmlFor="onb-target">
                             Attendance target (%)
                           </FieldLabel>
-
                           <Input
                             id="onb-target"
                             type="number"
@@ -850,11 +640,7 @@ function AcademicOnboardingForm({
                             required
                             value={targetPercent}
                             onChange={(event) =>
-                              setTargetPercent(
-                                Number(
-                                  event.target.value
-                                )
-                              )
+                              setTargetPercent(Number(event.target.value))
                             }
                           />
                         </div>
@@ -863,53 +649,32 @@ function AcademicOnboardingForm({
                           <FieldLabel htmlFor="onb-sem-tz">
                             Semester timezone
                           </FieldLabel>
-
                           <Input
                             id="onb-sem-tz"
                             required
                             value={timezone}
-                            onChange={(event) =>
-                              setTimezone(
-                                event.target.value
-                              )
-                            }
+                            onChange={(event) => setTimezone(event.target.value)}
                           />
                         </div>
                       </div>
 
                       <div>
-                        <FieldLabel>
-                          Weekly off days
-                        </FieldLabel>
-
+                        <FieldLabel>Additional weekly off days</FieldLabel>
                         <p className="mb-3 text-xs text-slate-500 dark:text-slate-400">
-                          Select the days when
-                          you normally have no
-                          classes.
+                          Select any additional days without classes.
                         </p>
 
-                        <div className="grid grid-cols-7 gap-1.5 sm:gap-2">
-
+                        <div className="grid grid-cols-6 gap-1.5 sm:gap-2">
                           {DAYS.map((day) => {
-                            const selected =
-                              weeklyOffDays.includes(
-                                day.value
-                              );
+                            const selected = weeklyOffDays.includes(day.value);
 
                             return (
                               <button
                                 key={day.value}
                                 type="button"
                                 aria-pressed={selected}
-                                disabled={
-                                  !selected &&
-                                  weeklyOffDays.length >= 6
-                                }
-                                onClick={() =>
-                                  toggleWeeklyOff(
-                                    day.value
-                                  )
-                                }
+                                disabled={!selected && weeklyOffDays.length >= 6}
+                                onClick={() => toggleWeeklyOff(day.value)}
                                 className={[
                                   "h-10 rounded-lg border text-xs font-medium transition-colors",
                                   "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500",
@@ -953,8 +718,7 @@ function AcademicOnboardingForm({
         )}
 
         <p className="text-center text-xs text-slate-400 dark:text-slate-500">
-          You can update your preferences later
-          from Settings.
+          You can update your preferences later from Settings.
         </p>
       </div>
     </div>

@@ -47,6 +47,10 @@ import {
   formatTimeDisplay,
 } from "@/lib/dates/timezone";
 
+import type {
+  RejectedOcrSlot,
+} from "@/lib/ocr/provider";
+
 const DAYS = [
   { value: 1, short: "Mon", label: "Monday" },
   { value: 2, short: "Tue", label: "Tuesday" },
@@ -70,6 +74,72 @@ type ImportedSlot = SlotCandidate & {
   uncertain?: boolean;
   note?: string | null;
 };
+
+function createEmptySlot(index = 0): ImportedSlot {
+  return {
+    subjectName: "",
+    dayOfWeek: 1,
+    startTime: "09:00",
+    endTime: "10:00",
+    room: "",
+    classType: "theory",
+    batchSection: "",
+    color: COLORS[index % COLORS.length],
+  };
+}
+
+function RejectedSlotsWarning({
+  count,
+  slots,
+}: {
+  count: number;
+  slots: RejectedOcrSlot[];
+}) {
+  if (count === 0) return null;
+
+  return (
+    <Alert
+      variant="warning"
+      title={`${count} extracted ${
+        count === 1 ? "class needs" : "classes need"
+      } correction`}
+    >
+      <p className="text-xs leading-relaxed">
+        These classes were not imported because their
+        extracted details were invalid. Compare them
+        with the original image and add the missing
+        classes manually before saving.
+      </p>
+
+      {slots.length > 0 && (
+        <div className="mt-3 max-h-48 overflow-y-auto space-y-2">
+          {slots.map((slot, index) => (
+            <div
+              key={index}
+              className="rounded-lg border border-amber-200 bg-white/50 p-2.5 dark:border-amber-900/60 dark:bg-slate-950/30"
+            >
+              <p className="text-sm font-semibold">
+                {slot.subjectName}
+              </p>
+
+              <p className="mt-1 text-xs">
+                {DAYS.find(
+                  (day) => day.value === slot.dayOfWeek
+                )?.label ?? "Unknown day"}
+                {" · "}
+                {slot.startTime} – {slot.endTime}
+              </p>
+
+              <p className="mt-1 text-xs break-words">
+                {slot.reason}
+              </p>
+            </div>
+          ))}
+        </div>
+      )}
+    </Alert>
+  );
+}
 
 export default function TimetablePage() {
   const {
@@ -108,7 +178,7 @@ export default function TimetablePage() {
     React.useState("");
 
   const [draftSlots, setDraftSlots] =
-    React.useState<SlotCandidate[]>([]);
+    React.useState<ImportedSlot[]>([]);
 
   const [reconciliationPreview, setReconciliationPreview] =
     React.useState<{
@@ -126,7 +196,18 @@ export default function TimetablePage() {
   const [saving, setSaving] =
     React.useState(false);
 
-  // Course-specific image import state
+  const saveInFlight = React.useRef(false);
+
+  const [editorInvalidCount, setEditorInvalidCount] =
+    React.useState(0);
+
+  const [editorRejectedSlots, setEditorRejectedSlots] =
+    React.useState<RejectedOcrSlot[]>([]);
+
+  const [confirmedOcrReview, setConfirmedOcrReview] =
+    React.useState(false);
+
+  // Image import state
 
   const [importOpen, setImportOpen] =
     React.useState(false);
@@ -161,10 +242,14 @@ export default function TimetablePage() {
   const [selectedBatch, setSelectedBatch] =
     React.useState("");
 
+  const [invalidCount, setInvalidCount] =
+    React.useState(0);
+
+  const [rejectedSlots, setRejectedSlots] =
+    React.useState<RejectedOcrSlot[]>([]);
+
   const extractInFlight = React.useRef(false);
 
-  // Release browser object URLs when replacing
-  // images or leaving the page.
   React.useEffect(() => {
     return () => {
       if (previewUrl) {
@@ -231,11 +316,30 @@ export default function TimetablePage() {
               selectedBatch.toLowerCase()
         );
 
+  const needsOcrReview =
+    editorInvalidCount > 0 ||
+    draftSlots.some((slot) => slot.uncertain);
+
+  function getDefaultEffectiveDate() {
+    if (!activeSemester) return "";
+
+    const date =
+      visibleSlots.length === 0
+        ? activeSemester.startDate
+        : new Date().toISOString().slice(0, 10);
+
+    return date < activeSemester.startDate
+      ? activeSemester.startDate
+      : date;
+  }
+
   function clearExtractionResults() {
     setExtractedSlots([]);
     setBatchesDetected([]);
     setSelectedBatch("");
     setImportedCourseLabel("");
+    setInvalidCount(0);
+    setRejectedSlots([]);
     setImportError(null);
     setImportMessage(null);
   }
@@ -244,12 +348,9 @@ export default function TimetablePage() {
     if (extractInFlight.current) return;
 
     clearExtractionResults();
-
     setSelectedFile(null);
     setPreviewUrl(null);
 
-    // Suggest the saved course, but let the
-    // student confirm its exact timetable label.
     setCourseLabel(
       (previous) =>
         previous || profile?.course?.trim() || ""
@@ -264,27 +365,23 @@ export default function TimetablePage() {
     setImportOpen(false);
     setSelectedFile(null);
     setPreviewUrl(null);
-
     clearExtractionResults();
+  }
+
+  function resetEditorReview() {
+    setEditorError(null);
+    setConfirmReconcile(false);
+    setReconciliationPreview(null);
+    setEditorInvalidCount(0);
+    setEditorRejectedSlots([]);
+    setConfirmedOcrReview(false);
   }
 
   function openTimetableEditor() {
     if (!activeSemester) return;
 
-    setEditorError(null);
-    setConfirmReconcile(false);
-    setReconciliationPreview(null);
-
-    const defaultDate =
-      visibleSlots.length === 0
-        ? activeSemester.startDate
-        : new Date().toISOString().slice(0, 10);
-
-    setEffectiveFrom(
-      defaultDate < activeSemester.startDate
-        ? activeSemester.startDate
-        : defaultDate
-    );
+    resetEditorReview();
+    setEffectiveFrom(getDefaultEffectiveDate());
 
     setVersionLabel(
       visibleSlots.length === 0
@@ -304,18 +401,7 @@ export default function TimetablePage() {
             batchSection: slot.batchSection ?? "",
             color: slot.color,
           }))
-        : [
-            {
-              subjectName: "",
-              dayOfWeek: 1,
-              startTime: "09:00",
-              endTime: "10:00",
-              room: "",
-              classType: "theory",
-              batchSection: "",
-              color: COLORS[0],
-            },
-          ]
+        : [createEmptySlot()]
     );
 
     setEditorOpen(true);
@@ -332,6 +418,31 @@ export default function TimetablePage() {
           : slot
       )
     );
+
+    setConfirmedOcrReview(false);
+    setConfirmReconcile(false);
+    setReconciliationPreview(null);
+  }
+
+  function removeDraftSlot(index: number) {
+    setDraftSlots((previous) =>
+      previous.filter((_, i) => i !== index)
+    );
+
+    setConfirmedOcrReview(false);
+    setConfirmReconcile(false);
+    setReconciliationPreview(null);
+  }
+
+  function addDraftSlot() {
+    setDraftSlots((previous) => [
+      ...previous,
+      createEmptySlot(previous.length),
+    ]);
+
+    setConfirmedOcrReview(false);
+    setConfirmReconcile(false);
+    setReconciliationPreview(null);
   }
 
   async function saveTimetable(
@@ -339,7 +450,9 @@ export default function TimetablePage() {
   ) {
     event.preventDefault();
 
-    if (!activeSemester || saving) return;
+    if (!activeSemester || saveInFlight.current) {
+      return;
+    }
 
     setEditorError(null);
 
@@ -347,10 +460,45 @@ export default function TimetablePage() {
       setEditorError(
         "Saving or updating a timetable version requires an internet connection."
       );
-
       return;
     }
 
+    if (needsOcrReview && !confirmedOcrReview) {
+      setEditorError(
+        "Review the extracted timetable and confirm that the missing or uncertain classes have been checked."
+      );
+      return;
+    }
+
+    if (draftSlots.length === 0) {
+      setEditorError(
+        "Add at least one class before saving."
+      );
+      return;
+    }
+
+    const invalidSlot = draftSlots.find(
+      (slot) =>
+        !slot.subjectName.trim() ||
+        !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(
+          slot.startTime
+        ) ||
+        !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(
+          slot.endTime
+        ) ||
+        slot.endTime <= slot.startTime
+    );
+
+    if (invalidSlot) {
+      setEditorError(
+        `Check the subject and time range for ${
+          invalidSlot.subjectName || "the incomplete class"
+        }. The end time must be after the start time.`
+      );
+      return;
+    }
+
+    saveInFlight.current = true;
     setSaving(true);
 
     try {
@@ -365,12 +513,21 @@ export default function TimetablePage() {
             semesterId: activeSemester.id,
             effectiveFrom,
             label: versionLabel.trim() || undefined,
+
+            // Save only application timetable fields.
+            // OCR uncertainty metadata is not persisted.
             slots: draftSlots.map((slot) => ({
-              ...slot,
+              subjectName: slot.subjectName.trim(),
+              dayOfWeek: slot.dayOfWeek,
+              startTime: slot.startTime,
+              endTime: slot.endTime,
               room: slot.room?.trim() || null,
+              classType: slot.classType,
               batchSection:
                 slot.batchSection?.trim() || null,
+              color: slot.color,
             })),
+
             confirmHistoricalReconciliation:
               confirmReconcile,
           }),
@@ -410,6 +567,7 @@ export default function TimetablePage() {
           : "Failed to save timetable"
       );
     } finally {
+      saveInFlight.current = false;
       setSaving(false);
     }
   }
@@ -436,6 +594,13 @@ export default function TimetablePage() {
     if (!isOnline) {
       setImportError(
         "Connect to the internet to extract your timetable."
+      );
+      return;
+    }
+
+    if (selectedFile.size > 5 * 1024 * 1024) {
+      setImportError(
+        "Image must be 5 MB or smaller."
       );
       return;
     }
@@ -492,8 +657,28 @@ export default function TimetablePage() {
         })
       );
 
-      setExtractedSlots(mapped);
+      const discarded = Number(
+        json.discardedCount ?? 0
+      );
 
+      const rejected: RejectedOcrSlot[] =
+        Array.isArray(json.rejectedSlots)
+          ? json.rejectedSlots
+          : [];
+
+      const reportedInvalid = Number(
+        json.invalidCount ?? 0
+      );
+
+      const invalid = Math.max(
+        Number.isInteger(reportedInvalid) &&
+          reportedInvalid >= 0
+          ? reportedInvalid
+          : 0,
+        rejected.length
+      );
+
+      setExtractedSlots(mapped);
       setImportedCourseLabel(json.courseLabel);
 
       setBatchesDetected(
@@ -503,17 +688,21 @@ export default function TimetablePage() {
       );
 
       setSelectedBatch("");
-
-      const discarded = Number(
-        json.discardedCount ?? 0
-      );
+      setInvalidCount(invalid);
+      setRejectedSlots(rejected);
 
       setImportMessage(
-        `Extracted ${mapped.length} classes for ${json.courseLabel}.` +
-          (discarded > 0
-            ? ` Excluded ${discarded} duplicate or non-matching entries.`
-            : "") +
-          " Review all subjects and timings before saving."
+        `Extracted ${mapped.length} valid classes for ${json.courseLabel}.` +
+          (
+            discarded > 0
+              ? ` Excluded ${discarded} duplicate or non-matching entries.`
+              : ""
+          ) +
+          (
+            invalid > 0
+              ? ` ${invalid} classes need manual correction.`
+              : " Review all subjects and timings before saving."
+          )
       );
     } catch (error) {
       setImportError(
@@ -543,6 +732,8 @@ export default function TimetablePage() {
       return;
     }
 
+    resetEditorReview();
+
     setDraftSlots(
       filteredImportedSlots.map((slot) => ({
         subjectName: slot.subjectName,
@@ -553,27 +744,20 @@ export default function TimetablePage() {
         classType: slot.classType,
         batchSection: slot.batchSection ?? "",
         color: slot.color,
+        uncertain: slot.uncertain,
+        note: slot.note,
       }))
     );
 
-    const defaultDate =
-      visibleSlots.length === 0
-        ? activeSemester.startDate
-        : new Date().toISOString().slice(0, 10);
+    setEditorInvalidCount(invalidCount);
+    setEditorRejectedSlots(rejectedSlots);
 
-    setEffectiveFrom(
-      defaultDate < activeSemester.startDate
-        ? activeSemester.startDate
-        : defaultDate
-    );
+    setEffectiveFrom(getDefaultEffectiveDate());
 
     setVersionLabel(
       `${importedCourseLabel} — Imported timetable`
+        .slice(0, 100)
     );
-
-    setEditorError(null);
-    setConfirmReconcile(false);
-    setReconciliationPreview(null);
 
     closeImageImport();
     setEditorOpen(true);
@@ -612,7 +796,6 @@ export default function TimetablePage() {
             onClick={openTimetableEditor}
           >
             <Plus className="h-4 w-4" />
-
             {visibleSlots.length === 0
               ? "Create Timetable"
               : "Update Timetable"}
@@ -729,12 +912,9 @@ export default function TimetablePage() {
             <Card>
               <CardHeader>
                 <CardTitle>
-                  {
-                    DAYS.find(
-                      (day) =>
-                        day.value === selectedDay
-                    )?.label
-                  }
+                  {DAYS.find(
+                    (day) => day.value === selectedDay
+                  )?.label}
                 </CardTitle>
               </CardHeader>
 
@@ -745,7 +925,9 @@ export default function TimetablePage() {
                       slot.dayOfWeek === selectedDay
                   )
                   .sort((a, b) =>
-                    a.startTime.localeCompare(b.startTime)
+                    a.startTime.localeCompare(
+                      b.startTime
+                    )
                   )
                   .map((slot) => (
                     <div
@@ -811,7 +993,9 @@ export default function TimetablePage() {
                     slot.dayOfWeek === day.value
                 )
                 .sort((a, b) =>
-                  a.startTime.localeCompare(b.startTime)
+                  a.startTime.localeCompare(
+                    b.startTime
+                  )
                 );
 
               const isOff =
@@ -898,12 +1082,14 @@ export default function TimetablePage() {
         </>
       )}
 
-      {/* Manual / imported timetable editor */}
+      {/* Manual and imported timetable editor */}
 
       <Dialog
         open={editorOpen}
         onOpenChange={(open) => {
-          if (!saving) setEditorOpen(open);
+          if (!saveInFlight.current) {
+            setEditorOpen(open);
+          }
         }}
       >
         <DialogContent className="max-w-3xl">
@@ -933,6 +1119,11 @@ export default function TimetablePage() {
               disabled={saving}
               className="space-y-4"
             >
+              <RejectedSlotsWarning
+                count={editorInvalidCount}
+                slots={editorRejectedSlots}
+              />
+
               <div className="grid gap-3 sm:grid-cols-2">
                 <div>
                   <FieldLabel htmlFor="tt-eff-date">
@@ -967,7 +1158,9 @@ export default function TimetablePage() {
                     value={versionLabel}
                     maxLength={100}
                     onChange={(event) =>
-                      setVersionLabel(event.target.value)
+                      setVersionLabel(
+                        event.target.value
+                      )
                     }
                     placeholder="e.g. BCA-4 Timetable"
                   />
@@ -980,11 +1173,13 @@ export default function TimetablePage() {
                   title="Schedule Warnings"
                 >
                   <ul className="list-disc pl-4 space-y-1 text-xs">
-                    {draftWarnings.map((warning, i) => (
-                      <li key={i}>
-                        {warning.message}
-                      </li>
-                    ))}
+                    {draftWarnings.map(
+                      (warning, index) => (
+                        <li key={index}>
+                          {warning.message}
+                        </li>
+                      )
+                    )}
                   </ul>
                 </Alert>
               )}
@@ -1036,14 +1231,26 @@ export default function TimetablePage() {
                 </Alert>
               )}
 
+              {/* Editable class list */}
+
               <div className="space-y-3 max-h-[42vh] overflow-y-auto pr-1">
                 {draftSlots.map((slot, index) => (
                   <div
                     key={index}
                     className="rounded-lg border border-slate-200 p-3 space-y-2.5 dark:border-slate-800"
                   >
-                    <div className="grid gap-2.5 sm:grid-cols-4">
+                    {slot.uncertain && (
+                      <div className="flex items-start gap-2 rounded-md bg-amber-50 p-2 text-xs text-amber-800 dark:bg-amber-950/40 dark:text-amber-400">
+                        <AlertTriangle className="h-4 w-4 shrink-0" />
 
+                        <span>
+                          {slot.note ||
+                            "AI marked this class as uncertain. Verify its details."}
+                        </span>
+                      </div>
+                    )}
+
+                    <div className="grid gap-2.5 sm:grid-cols-4">
                       <div className="sm:col-span-2">
                         <FieldLabel>
                           Subject / class name
@@ -1198,12 +1405,7 @@ export default function TimetablePage() {
                             size="sm"
                             aria-label="Remove slot"
                             onClick={() =>
-                              setDraftSlots(
-                                (previous) =>
-                                  previous.filter(
-                                    (_, i) => i !== index
-                                  )
-                              )
+                              removeDraftSlot(index)
                             }
                           >
                             <Trash2 className="h-4 w-4 text-red-500" />
@@ -1215,29 +1417,38 @@ export default function TimetablePage() {
                 ))}
               </div>
 
+              {/* Required review for partial OCR results */}
+
+              {needsOcrReview && (
+                <div className="rounded-lg border border-amber-200 bg-amber-50/50 p-3 dark:border-amber-900/60 dark:bg-amber-950/30">
+                  <label className="flex items-start gap-2.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      className="mt-0.5"
+                      checked={confirmedOcrReview}
+                      onChange={(event) =>
+                        setConfirmedOcrReview(
+                          event.target.checked
+                        )
+                      }
+                    />
+
+                    <span className="text-xs leading-relaxed">
+                      I have compared the extracted
+                      timetable with the original image,
+                      checked the uncertain timings and
+                      added or corrected the missing
+                      classes as needed.
+                    </span>
+                  </label>
+                </div>
+              )}
+
               <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
                 <Button
                   variant="outline"
                   size="sm"
-                  onClick={() =>
-                    setDraftSlots((previous) => [
-                      ...previous,
-                      {
-                        subjectName: "",
-                        dayOfWeek: 1,
-                        startTime: "10:00",
-                        endTime: "11:00",
-                        room: "",
-                        classType: "theory",
-                        batchSection: "",
-                        color:
-                          COLORS[
-                            previous.length %
-                              COLORS.length
-                          ],
-                      },
-                    ])
-                  }
+                  onClick={addDraftSlot}
                 >
                   <Plus className="h-4 w-4" />
                   Add Slot
@@ -1255,7 +1466,14 @@ export default function TimetablePage() {
 
                   <Button
                     type="submit"
-                    disabled={saving}
+                    disabled={
+                      saving ||
+                      !isOnline ||
+                      (
+                        needsOcrReview &&
+                        !confirmedOcrReview
+                      )
+                    }
                   >
                     {saving
                       ? "Saving..."
@@ -1268,7 +1486,7 @@ export default function TimetablePage() {
         </DialogContent>
       </Dialog>
 
-      {/* Smart course-specific image import */}
+      {/* Smart course-specific timetable import */}
 
       <Dialog
         open={importOpen}
@@ -1283,7 +1501,6 @@ export default function TimetablePage() {
         }}
       >
         <DialogContent className="max-w-2xl">
-
           <DialogTitle className="flex items-center gap-2">
             <Sparkles className="h-5 w-5 text-indigo-600 dark:text-indigo-400" />
             Smart Timetable Import
@@ -1298,7 +1515,6 @@ export default function TimetablePage() {
           </DialogDescription>
 
           <div className="mt-4 space-y-5">
-
             {importError && (
               <Alert variant="error">
                 {importError}
@@ -1306,7 +1522,13 @@ export default function TimetablePage() {
             )}
 
             {importMessage && (
-              <Alert variant="success">
+              <Alert
+                variant={
+                  invalidCount > 0
+                    ? "warning"
+                    : "success"
+                }
+              >
                 {importMessage}
               </Alert>
             )}
@@ -1321,9 +1543,7 @@ export default function TimetablePage() {
             {/* Course selection */}
 
             <div className="rounded-xl border border-indigo-200 bg-indigo-50/50 p-4 space-y-3 dark:border-indigo-900/60 dark:bg-indigo-950/30">
-
               <div className="flex items-center gap-3">
-
                 <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-indigo-100 dark:bg-indigo-900/60">
                   <GraduationCap className="h-5 w-5 text-indigo-600 dark:text-indigo-400" />
                 </div>
@@ -1353,7 +1573,9 @@ export default function TimetablePage() {
                   disabled={extracting}
                   autoComplete="off"
                   onChange={(event) => {
-                    setCourseLabel(event.target.value);
+                    setCourseLabel(
+                      event.target.value
+                    );
 
                     clearExtractionResults();
                   }}
@@ -1400,7 +1622,6 @@ export default function TimetablePage() {
                   clearExtractionResults();
 
                   setSelectedFile(file);
-
                   setPreviewUrl(
                     file
                       ? URL.createObjectURL(file)
@@ -1428,10 +1649,7 @@ export default function TimetablePage() {
               </div>
             )}
 
-            {/* Extract button */}
-
             <div className="flex flex-wrap items-center gap-2">
-
               <Button
                 size="lg"
                 disabled={
@@ -1478,7 +1696,6 @@ export default function TimetablePage() {
                 className="rounded-xl border border-indigo-200 bg-indigo-50 p-4 dark:border-indigo-900/60 dark:bg-indigo-950/30"
               >
                 <div className="flex items-center gap-3">
-
                   <Loader2 className="h-5 w-5 shrink-0 animate-spin text-indigo-600 dark:text-indigo-400" />
 
                   <div>
@@ -1487,25 +1704,34 @@ export default function TimetablePage() {
                     </p>
 
                     <p className="text-xs text-slate-500 dark:text-slate-400">
-                      Reading the selected course
-                      column across the weekly
-                      timetable.
+                      Reading your course column,
+                      checking afternoon timings
+                      and validating the weekly
+                      schedule.
                     </p>
                   </div>
                 </div>
               </div>
             )}
 
-            {/* Course-specific result preview */}
+            {/* Extraction results */}
 
             {extractedSlots.length > 0 && (
               <div className="space-y-4 border-t border-slate-200 pt-4 dark:border-slate-800">
 
-                <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 dark:border-emerald-900/60 dark:bg-emerald-950/30">
-
+                <div
+                  className={`rounded-xl border p-4 ${
+                    invalidCount > 0
+                      ? "border-amber-200 bg-amber-50 dark:border-amber-900/60 dark:bg-amber-950/30"
+                      : "border-emerald-200 bg-emerald-50 dark:border-emerald-900/60 dark:bg-emerald-950/30"
+                  }`}
+                >
                   <div className="flex items-center gap-3">
-
-                    <CheckCircle2 className="h-7 w-7 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                    {invalidCount > 0 ? (
+                      <AlertTriangle className="h-7 w-7 shrink-0 text-amber-600 dark:text-amber-400" />
+                    ) : (
+                      <CheckCircle2 className="h-7 w-7 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                    )}
 
                     <div>
                       <p className="text-base font-semibold">
@@ -1514,7 +1740,7 @@ export default function TimetablePage() {
 
                       <p className="text-xs text-slate-600 dark:text-slate-400">
                         {filteredImportedSlots.length}{" "}
-                        classes across{" "}
+                        valid classes across{" "}
                         {
                           new Set(
                             filteredImportedSlots.map(
@@ -1528,8 +1754,12 @@ export default function TimetablePage() {
                   </div>
                 </div>
 
-                {/* Optional practical batch filter.
-                    This does not select other courses. */}
+                <RejectedSlotsWarning
+                  count={invalidCount}
+                  slots={rejectedSlots}
+                />
+
+                {/* Practical batch filter */}
 
                 {batchesDetected.length > 0 && (
                   <div>
@@ -1569,15 +1799,15 @@ export default function TimetablePage() {
                 )}
 
                 <Alert variant="info">
-                  Review the extracted schedule
-                  against your original timetable.
+                  Compare this schedule with your
+                  original image. Verify all afternoon
+                  timings and lab sessions.
                   No classes have been saved yet.
                 </Alert>
 
-                {/* Day-wise extracted timetable */}
+                {/* Day-wise extracted schedule */}
 
                 <div className="max-h-[42vh] overflow-y-auto space-y-4 pr-1">
-
                   {DAYS.map((day) => {
                     const daySlots =
                       filteredImportedSlots
@@ -1596,9 +1826,7 @@ export default function TimetablePage() {
                         key={day.value}
                         className="rounded-xl border border-slate-200 overflow-hidden dark:border-slate-800"
                       >
-
                         <div className="flex items-center justify-between bg-slate-100 px-3 py-2.5 dark:bg-slate-800/70">
-
                           <p className="text-sm font-semibold">
                             {day.label}
                           </p>
@@ -1629,7 +1857,6 @@ export default function TimetablePage() {
                                   />
 
                                   <div className="min-w-0 flex-1">
-
                                     <p className="text-sm font-semibold break-words">
                                       {slot.subjectName}
                                     </p>
@@ -1667,9 +1894,7 @@ export default function TimetablePage() {
 
                                   {slot.uncertain && (
                                     <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-amber-50 px-2 py-1 text-[10px] font-medium text-amber-800 dark:bg-amber-950/50 dark:text-amber-400">
-
                                       <AlertTriangle className="h-3 w-3" />
-
                                       Review
                                     </span>
                                   )}

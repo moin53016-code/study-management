@@ -3,6 +3,7 @@
 import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+
 import {
   authClient,
   AUTH_PREVIEW_ONLY,
@@ -11,7 +12,15 @@ import {
   isEmailVerificationError,
   getVerifiedNeonUser,
 } from "@/lib/auth/client";
-import { formatAuthErrorMessage } from "@/lib/auth/errors";
+
+import {
+  notifyAuthSessionChanged,
+} from "@/lib/auth/browser-session";
+
+import {
+  formatAuthErrorMessage,
+} from "@/lib/auth/errors";
+
 import {
   Alert,
   Button,
@@ -27,38 +36,49 @@ import {
 export default function LoginPage() {
   const router = useRouter();
 
-  const [email, setEmail] = React.useState("");
-  const [password, setPassword] = React.useState("");
+  const [email, setEmail] =
+    React.useState("");
+
+  const [password, setPassword] =
+    React.useState("");
+
   const [submitting, setSubmitting] =
     React.useState(false);
+
   const [checking, setChecking] =
     React.useState(true);
+
   const [error, setError] =
     React.useState<string | null>(null);
+
   const [verifiedEmail, setVerifiedEmail] =
     React.useState<string | null>(null);
 
-  const requestInProgress = React.useRef(false);
+  const requestInProgress =
+    React.useRef(false);
 
   React.useEffect(() => {
     let cancelled = false;
 
     async function checkSession() {
       try {
-        const user = await getVerifiedNeonUser();
+        const user =
+          await getVerifiedNeonUser();
 
-        if (cancelled) return;
+        if (cancelled || !user) {
+          return;
+        }
 
-        if (user) {
-          if (AUTH_PREVIEW_ONLY) {
-            setVerifiedEmail(user.email);
-          } else {
-            router.replace("/today");
-          }
+        if (AUTH_PREVIEW_ONLY) {
+          setVerifiedEmail(user.email);
+        } else {
+          router.replace("/today");
         }
       } catch (err) {
         if (!cancelled) {
-          setError(formatAuthErrorMessage(err));
+          setError(
+            formatAuthErrorMessage(err)
+          );
         }
       } finally {
         if (!cancelled) {
@@ -75,66 +95,75 @@ export default function LoginPage() {
   }, [router]);
 
   async function handlePasswordLogin(
-    e: React.FormEvent
+    event: React.FormEvent
   ) {
-    e.preventDefault();
+    event.preventDefault();
 
-    if (requestInProgress.current) return;
-
-    setError(null);
+    if (requestInProgress.current) {
+      return;
+    }
 
     requestInProgress.current = true;
-    setSubmitting(true);
 
-    const normalizedEmail = normalizeEmail(email);
+    setSubmitting(true);
+    setError(null);
+
+    const address = normalizeEmail(email);
 
     try {
       const { error: authError } =
         await authClient.signIn.email({
-          email: normalizedEmail,
+          email: address,
           password,
           rememberMe: true,
         });
 
       if (authError) {
-        if (isEmailVerificationError(authError)) {
+        if (
+          isEmailVerificationError(authError)
+        ) {
           rememberVerificationEmail(
-            normalizedEmail
+            address,
+            false
           );
 
           setPassword("");
+
           router.push("/verify-email");
+
           return;
         }
 
-        setError(
-          formatAuthErrorMessage(authError)
-        );
-        return;
+        throw authError;
       }
 
-      const user = await getVerifiedNeonUser();
+      const user =
+        await getVerifiedNeonUser();
 
       if (
         !user ||
-        normalizeEmail(user.email) !== normalizedEmail
+        normalizeEmail(user.email) !== address
       ) {
         setError(
-          "Unable to confirm your verified session. Please verify your email and try again."
+          "Unable to confirm your verified session. Verify your email and try again."
         );
+
         return;
       }
 
       setPassword("");
 
+      notifyAuthSessionChanged();
+
       if (AUTH_PREVIEW_ONLY) {
         setVerifiedEmail(user.email);
       } else {
-        router.replace("/today");
-        router.refresh();
+        window.location.replace("/today");
       }
     } catch (err) {
-      setError(formatAuthErrorMessage(err));
+      setError(
+        formatAuthErrorMessage(err)
+      );
     } finally {
       requestInProgress.current = false;
       setSubmitting(false);
@@ -142,9 +171,12 @@ export default function LoginPage() {
   }
 
   async function handleSignOut() {
-    if (requestInProgress.current) return;
+    if (requestInProgress.current) {
+      return;
+    }
 
     requestInProgress.current = true;
+
     setSubmitting(true);
     setError(null);
 
@@ -156,10 +188,14 @@ export default function LoginPage() {
         throw signOutError;
       }
 
+      notifyAuthSessionChanged();
+
       setVerifiedEmail(null);
       setPassword("");
     } catch (err) {
-      setError(formatAuthErrorMessage(err));
+      setError(
+        formatAuthErrorMessage(err)
+      );
     } finally {
       requestInProgress.current = false;
       setSubmitting(false);
@@ -169,6 +205,7 @@ export default function LoginPage() {
   return (
     <div className="min-h-screen flex items-center justify-center bg-slate-50 px-4 py-10 dark:bg-slate-950">
       <div className="w-full max-w-md space-y-5">
+
         <div className="text-center space-y-1.5">
           <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-xl bg-indigo-600 text-white font-bold text-base">
             SM
@@ -194,12 +231,13 @@ export default function LoginPage() {
 
             <CardDescription>
               {verifiedEmail
-                ? "Your Neon Auth session is available."
+                ? "Your server-verified Neon Auth session is available."
                 : "Use your email and password to sign in."}
             </CardDescription>
           </CardHeader>
 
           <CardContent className="space-y-4">
+
             {error && (
               <Alert variant="error">
                 {error}
@@ -214,15 +252,16 @@ export default function LoginPage() {
               <>
                 <Alert variant="success">
                   Signed in as{" "}
-                  <strong>{verifiedEmail}</strong>.
+                  <strong>
+                    {verifiedEmail}
+                  </strong>.
                 </Alert>
 
                 {AUTH_PREVIEW_ONLY && (
                   <Alert variant="info">
                     Authentication testing is active.
                     Dashboard access will be enabled
-                    after the application migration
-                    is complete.
+                    after application verification.
                   </Alert>
                 )}
 
@@ -254,6 +293,7 @@ export default function LoginPage() {
                       autoComplete="email"
                       required
                       value={email}
+                      disabled={submitting}
                       onChange={(e) =>
                         setEmail(e.target.value)
                       }
@@ -263,6 +303,7 @@ export default function LoginPage() {
 
                   <div>
                     <div className="flex items-center justify-between mb-1.5">
+
                       <FieldLabel
                         htmlFor="login-password"
                         className="mb-0"
@@ -284,6 +325,7 @@ export default function LoginPage() {
                       autoComplete="current-password"
                       required
                       value={password}
+                      disabled={submitting}
                       onChange={(e) =>
                         setPassword(e.target.value)
                       }
@@ -304,6 +346,7 @@ export default function LoginPage() {
 
                 <p className="text-center text-sm text-slate-500 dark:text-slate-400">
                   Haven&apos;t verified your email?{" "}
+
                   <Link
                     href="/verify-email"
                     className="font-medium text-indigo-600 hover:underline dark:text-indigo-400"
@@ -314,6 +357,7 @@ export default function LoginPage() {
 
                 <p className="text-center text-sm text-slate-500 dark:text-slate-400">
                   New to Study Management?{" "}
+
                   <Link
                     href="/signup"
                     className="font-medium text-indigo-600 hover:underline dark:text-indigo-400"

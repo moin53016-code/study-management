@@ -1,9 +1,5 @@
 import { NextResponse } from "next/server";
 
-import {
-  isSupabaseServerConfigured,
-} from "@/lib/auth/supabase-server";
-
 export const dynamic = "force-dynamic";
 
 function isNeonAuthConfigured(): boolean {
@@ -22,14 +18,14 @@ function isNeonAuthConfigured(): boolean {
   }
 
   try {
-    const parsed = new URL(baseUrl);
+    const url = new URL(baseUrl);
 
     return (
-      parsed.protocol === "https:" &&
-      !parsed.username &&
-      !parsed.password &&
-      !parsed.search &&
-      !parsed.hash
+      url.protocol === "https:" &&
+      !url.username &&
+      !url.password &&
+      !url.search &&
+      !url.hash
     );
   } catch {
     return false;
@@ -37,35 +33,49 @@ function isNeonAuthConfigured(): boolean {
 }
 
 export async function GET() {
+  const neonAuthConfigured =
+    isNeonAuthConfigured();
+
+  const databaseConfigured = Boolean(
+    process.env.DATABASE_URL?.trim()
+  );
+
+  const configured =
+    neonAuthConfigured &&
+    databaseConfigured;
+
   return NextResponse.json(
     {
-      ok: true,
+      ok: configured,
 
       service: "study-management",
 
       timestamp: new Date().toISOString(),
 
       authentication: {
-        activeProvider: "supabase",
-        targetProvider: "neon",
-        migrationInProgress: true,
+        activeProvider: "neon",
+
+        dashboardCutoverEnabled:
+          process.env.NEXT_PUBLIC_NEON_APP_ENABLED ===
+          "true",
+
+        emailPasswordEnabled: true,
+
+        accountDeletionEnabled: false,
       },
 
       integrations: {
-        neonAuthConfigured:
-          isNeonAuthConfigured(),
+        neonAuthConfigured,
 
-        supabaseConfigured:
-          isSupabaseServerConfigured(),
-
-        databaseConfigured:
-          Boolean(
-            process.env.DATABASE_URL?.trim()
-          ),
+        databaseConfigured,
 
         vapidConfigured: Boolean(
           process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY &&
           process.env.VAPID_PRIVATE_KEY
+        ),
+
+        schedulerConfigured: Boolean(
+          process.env.SCHEDULER_SECRET
         ),
 
         ocrProvider:
@@ -76,12 +86,18 @@ export async function GET() {
           process.env.HOLIDAY_PROVIDER ??
           "none",
       },
-    },
 
+      verification: {
+        configurationChecked: true,
+
+        liveConnectivityChecked: false,
+      },
+    },
     {
+      status: configured ? 200 : 503,
+
       headers: {
-        "Cache-Control":
-          "no-store, private",
+        "Cache-Control": "private, no-store",
       },
     }
   );

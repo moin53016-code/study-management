@@ -1,103 +1,61 @@
 import { NextRequest, NextResponse } from "next/server";
-import type { User } from "@supabase/supabase-js";
-import {
-  createSupabaseServerClient,
-  isSupabaseServerConfigured,
-} from "@/lib/auth/supabase-server";
-import { DomainError } from "@/lib/db/repositories";
 import { ZodError } from "zod";
+import { DomainError } from "@/lib/db/repositories";
+import { requireNeonAuthenticatedUser, type NeonAuthenticatedContext } from "@/lib/auth/neon-session";
+import { ACCOUNT_HEADER, accountMatches, privateHeaders } from "@/lib/auth/account-binding";
 
-export interface AuthenticatedContext {
-  userId: string;
-  email: string;
-  user: User;
+export type AuthenticatedContext = NeonAuthenticatedContext;
+export { formatAuthErrorMessage } from "@/lib/auth/errors";
+
+/** Reject stale account-bound requests before any application data changes. */
+export function requireExpectedAccount(req: NextRequest, userId: string): void {
+  if (!accountMatches(req.headers.get(ACCOUNT_HEADER), userId)) {
+    throw new DomainError("Your signed-in account changed. Reload and try again.", 409, "ACCOUNT_MISMATCH");
+  }
 }
 
-/**
- * Verifies the Supabase authentication session on the server.
- * Never trusts client-supplied user_id.
- */
-export async function requireAuthenticatedUser(
-  req?: NextRequest
-): Promise<AuthenticatedContext> {
-  if (!isSupabaseServerConfigured()) {
-    throw new DomainError(
-      "Authentication service is not configured on the server.",
-      503,
-      "AUTH_UNCONFIGURED"
-    );
+/** Browser mutations must be same-origin. Configure NEXT_PUBLIC_APP_URL accurately. */
+export function verifyMutationOrigin(req: NextRequest): void {
+  if (["GET", "HEAD", "OPTIONS"].includes(req.method)) return;
+  let expected: string;
+  try {
+    expected = new URL(process.env.NEXT_PUBLIC_APP_URL || req.nextUrl.origin).origin;
+  } catch {
+    throw new DomainError("Application origin is not configured correctly.", 503, "APP_ORIGIN_UNCONFIGURED");
   }
-
-  const supabase = await createSupabaseServerClient();
-  const authHeader = req?.headers.get("authorization");
-  const bearerToken = authHeader?.startsWith("Bearer ")
-    ? authHeader.slice(7).trim()
-    : undefined;
-
-  const { data, error } = bearerToken
-    ? await supabase.auth.getUser(bearerToken)
-    : await supabase.auth.getUser();
-
-  if (error || !data.user) {
-    throw new DomainError("Authentication required.", 401, "UNAUTHORIZED");
+  if (req.headers.get("origin") !== expected || req.headers.get("sec-fetch-site") === "cross-site") {
+    throw new DomainError("Request origin is not allowed.", 403, "ORIGIN_FORBIDDEN");
   }
+}
 
-  return {
-    userId: data.user.id,
-    email: data.user.email ?? "",
-    user: data.user,
-  };
+export async function requireAuthenticatedUser(req?: NextRequest): Promise<AuthenticatedContext> {
+  const identity = await requireNeonAuthenticatedUser();
+  if (req) {
+    verifyMutationOrigin(req);
+    if (req.headers.has(ACCOUNT_HEADER) || !["GET", "HEAD", "OPTIONS"].includes(req.method)) {
+      requireExpectedAccount(req, identity.userId);
+    }
+  }
+  return identity;
 }
 
 export function handleApiError(err: unknown): NextResponse {
+  const headers = privateHeaders();
   if (err instanceof DomainError) {
-    return NextResponse.json(
-      {
-        error: err.message,
-        code: err.code,
-        details: err.details,
-      },
-      { status: err.statusCode }
-    );
+    return NextResponse.json({
+      error: err.statusCode >= 500 ? "The service is temporarily unavailable. Please try again." : err.message,
+      code: err.code,
+      ...(err.statusCode < 500 ? { details: err.details } : {}),
+    }, { status: err.statusCode, headers });
   }
   if (err instanceof ZodError) {
-    return NextResponse.json(
-      {
-        error: err.issues[0]?.message ?? "Invalid input data.",
-        code: "VALIDATION_ERROR",
-        details: err.flatten(),
-      },
-      { status: 400 }
-    );
+    return NextResponse.json({
+      error: err.issues[0]?.message ?? "Invalid input data.",
+      code: "VALIDATION_ERROR",
+      details: err.flatten(),
+    }, { status: 400, headers });
   }
-  const message =
-    err instanceof Error ? err.message : "An unexpected error occurred.";
-  return NextResponse.json(
-    { error: message, code: "INTERNAL_ERROR" },
-    { status: 500 }
-  );
-}
-
-export function formatAuthErrorMessage(err: unknown): string {
-  const raw = err instanceof Error ? err.message : String(err ?? "");
-  const lower = raw.toLowerCase();
-  if (lower.includes("rate limit") || lower.includes("over_email_send_rate_limit") || lower.includes("too many requests")) {
-    return "Too many verification attempts. Please wait a minute before requesting another code.";
-  }
-  if (lower.includes("token has expired") || lower.includes("otp") && lower.includes("expired")) {
-    return "That verification code has expired. Please request a new 6-digit code.";
-  }
-  if (lower.includes("invalid login credentials")) {
-    return "Incorrect email or password. Double-check your credentials or reset your password.";
-  }
-  if (lower.includes("email not confirmed")) {
-    return "Your email address is not verified yet. Please verify with your email code.";
-  }
-  if (lower.includes("weak password") || lower.includes("should be at least")) {
-    return "Choose a stronger password (at least 8 characters with letters and numbers).";
-  }
-  if (lower.includes("user already registered")) {
-    return "An account with this email already exists. Try signing in instead.";
-  }
-  return raw || "Authentication failed. Please try again.";
+  // Do not log request bodies, tokens or upstream connection details.
+  console.error("Study Management API request failed.");
+  return NextResponse.json({ error: "An unexpected error occurred.", code: "INTERNAL_ERROR" }, { status: 500, headers });
 }

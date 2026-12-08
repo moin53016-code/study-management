@@ -58,6 +58,7 @@ export default function TimetablePage() {
     weeklySlots,
     syncNow,
     isOnline,
+    accountFetch,
   } = useAppData();
 
   const timeFmt = profile?.timeFormat ?? "12h";
@@ -65,7 +66,8 @@ export default function TimetablePage() {
     const d = new Date().getDay();
     return d;
   });
-  const [selectedVersionId, setSelectedVersionId] = React.useState<string>("");
+  const [chosenVersionId, setSelectedVersionId] = React.useState<string>("");
+  const selectedVersionId = timetableVersions.some(v => v.id === chosenVersionId) ? chosenVersionId : timetableVersions[0]?.id ?? "";
 
   // Editor State
   const [editorOpen, setEditorOpen] = React.useState(false);
@@ -93,12 +95,6 @@ export default function TimetablePage() {
   >([]);
   const [batchesDetected, setBatchesDetected] = React.useState<string[]>([]);
   const [selectedBatch, setSelectedBatch] = React.useState<string>("ALL");
-
-  React.useEffect(() => {
-    if (timetableVersions.length > 0 && !selectedVersionId) {
-      setSelectedVersionId(timetableVersions[0].id);
-    }
-  }, [timetableVersions, selectedVersionId]);
 
   if (!activeSemester) {
     return (
@@ -188,7 +184,7 @@ export default function TimetablePage() {
     }
     setSaving(true);
     try {
-      const res = await fetch("/api/timetable", {
+      const res = await accountFetch("/api/timetable", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -235,7 +231,7 @@ export default function TimetablePage() {
     try {
       const fd = new FormData();
       fd.append("image", selectedFile);
-      const res = await fetch("/api/timetable/import-image", {
+      const res = await accountFetch("/api/timetable/import-image", {
         method: "POST",
         body: fd,
       });

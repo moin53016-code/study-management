@@ -64,6 +64,7 @@ export default function SemestersPage() {
     isOnline,
     syncNow,
     selectSemesterId,
+    accountFetch,
   } = useAppData();
 
   const [createOpen, setCreateOpen] = React.useState(false);
@@ -90,14 +91,6 @@ export default function SemestersPage() {
     auditLogs: AuditLogEntry[];
   } | null>(null);
 
-  React.useEffect(() => {
-    if (profile) {
-      setTimezone(profile.timezone || "UTC");
-      setTargetPercent(profile.defaultTargetPercent || 75);
-      setStartDate(getTodayDateString(profile.timezone || "UTC"));
-    }
-  }, [profile]);
-
   const activeSummary = React.useMemo(() => {
     if (!activeSemester) return null;
     return computeAttendanceSummary(
@@ -117,7 +110,7 @@ export default function SemestersPage() {
     }
     setBusy(true);
     try {
-      const res = await fetch("/api/semesters", {
+      const res = await accountFetch("/api/semesters", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -152,7 +145,7 @@ export default function SemestersPage() {
       if (pendingCount > 0 && isOnline) {
         await syncNow();
       }
-      const res = await fetch(`/api/semesters/${activeSemester.id}/end`, {
+      const res = await accountFetch(`/api/semesters/${activeSemester.id}/end`, {
         method: "POST",
       });
       const json = await res.json();
@@ -185,8 +178,8 @@ export default function SemestersPage() {
     setBusy(true);
     try {
       const [bundleRes, auditRes] = await Promise.all([
-        fetch(`/api/semesters/${sem.id}`, { cache: "no-store" }),
-        fetch(`/api/semesters/${sem.id}/audit`, { cache: "no-store" }),
+        accountFetch(`/api/semesters/${sem.id}`, { cache: "no-store" }),
+        accountFetch(`/api/semesters/${sem.id}/audit`, { cache: "no-store" }),
       ]);
       if (!bundleRes.ok) throw new Error("Failed to load semester summary");
       const bundle = await bundleRes.json();

@@ -1,4 +1,4 @@
-import type { DbClient } from "@/lib/db/client";
+import type { DbClient, DbQueryable } from "@/lib/db/client";
 import { DomainError, getProfile } from "@/lib/db/repositories";
 import { backupPayloadSchema } from "@/lib/validation/schemas";
 
@@ -110,6 +110,30 @@ export async function previewBackupRestore(
     existingSemestersCount: existingSemIds.size,
     overlappingSemesters,
   };
+}
+
+/** Verify restored entity IDs and all foreign references are owned by this account.
+ * A collision with another account must roll back the entire restore transaction.
+ */
+async function assertRestoredOwnership(tx: DbQueryable, userId: string, data: BackupDocument["data"]): Promise<void> {
+  const values = (rows: Record<string, unknown>[], field: string) => rows.map(row => row[field]).filter((value): value is string => typeof value === "string" && value.length > 0);
+  const refs: Array<[string, string[]]> = [
+    ["semesters", [...values(data.semesters, "id"), ...[data.subjects, data.timetableVersions, data.weeklySlots, data.holidays, data.occurrences, data.attendanceRecords].flatMap(rows => values(rows, "semester_id"))]],
+    ["subjects", [...values(data.subjects, "id"), ...values(data.weeklySlots, "subject_id"), ...values(data.occurrences, "subject_id")]],
+    ["timetable_versions", [...values(data.timetableVersions, "id"), ...values(data.weeklySlots, "timetable_version_id"), ...values(data.occurrences, "timetable_version_id")]],
+    ["weekly_class_slots", [...values(data.weeklySlots, "id"), ...values(data.occurrences, "weekly_slot_id")]],
+    ["holidays", values(data.holidays, "id")],
+    ["dated_class_occurrences", [...values(data.occurrences, "id"), ...values(data.attendanceRecords, "occurrence_id")]],
+    ["attendance_records", values(data.attendanceRecords, "id")],
+  ];
+  // Table names are fixed above; IDs are parameterized, not interpolated.
+  for (const [table, ids] of refs) {
+    if (!ids.length) continue;
+    const rows = await tx.query<{ user_id: string }>(`SELECT user_id FROM ${table} WHERE id = ANY($1::uuid[]) FOR SHARE`, [[...new Set(ids)]]);
+    if (rows.rows.some(row => row.user_id !== userId)) {
+      throw new DomainError("Backup contains an entity or reference owned by another account. No data was restored.", 409, "BACKUP_ENTITY_OWNERSHIP_MISMATCH");
+    }
+  }
 }
 
 export async function applyBackupRestore(
@@ -319,6 +343,7 @@ export async function applyBackupRestore(
       if (res.rowCount && res.rowCount > 0) restoredAttendance += 1;
     }
 
+    await assertRestoredOwnership(tx, currentUserId, backup.data);
     return { restoredSemesters, restoredAttendance };
   });
 }

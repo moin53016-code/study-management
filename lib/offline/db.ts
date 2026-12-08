@@ -44,7 +44,7 @@ export class UserStudyDatabase extends Dexie {
   meta!: Table<OfflineMetaEntry, string>;
 
   constructor(userId: string) {
-    super(`StudyManagement_${userId}`);
+    super(`StudyManagement_neon_${encodeURIComponent(userId)}`);
     this.version(1).stores({
       profiles: "authUserId",
       semesters: "id, status",
@@ -77,7 +77,7 @@ export async function clearUserOfflineDb(userId: string): Promise<void> {
     existing.close();
     dbInstances.delete(userId);
   }
-  await Dexie.delete(`StudyManagement_${userId}`);
+  await Dexie.delete(`StudyManagement_neon_${encodeURIComponent(userId)}`);
 }
 
 export async function getPendingMutationCount(userId: string): Promise<number> {

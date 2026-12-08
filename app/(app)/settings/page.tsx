@@ -1,12 +1,9 @@
 "use client";
 
 import * as React from "react";
-import { useRouter } from "next/navigation";
-import { Download, Lock, Trash2, Upload } from "lucide-react";
+import { Download, Lock, Upload } from "lucide-react";
 import { useAppData } from "@/components/providers/AppDataProvider";
 import { useTheme } from "@/components/providers/ThemeProvider";
-import { createSupabaseBrowserClient } from "@/lib/auth/supabase-browser";
-import { clearUserOfflineDb } from "@/lib/offline/db";
 import {
   decryptBackupEnvelope,
   encryptBackupJson,
@@ -24,26 +21,19 @@ import {
   Input,
   SelectInput,
 } from "@/components/ui/primitives";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogTitle,
-} from "@/components/ui/dialog";
 
 export default function SettingsPage() {
-  const router = useRouter();
-  const { userId, authEmail, profile, isOnline, syncNow } = useAppData();
+  const { authEmail, profile, isOnline, syncNow, accountFetch } = useAppData();
   const { theme, setTheme } = useTheme();
 
   // Profile form
-  const [displayName, setDisplayName] = React.useState("");
-  const [college, setCollege] = React.useState("");
-  const [course, setCourse] = React.useState("");
-  const [batchSection, setBatchSection] = React.useState("");
-  const [timezone, setTimezone] = React.useState("UTC");
-  const [timeFormat, setTimeFormat] = React.useState<"12h" | "24h">("12h");
-  const [defaultTarget, setDefaultTarget] = React.useState(75);
+  const [displayName, setDisplayName] = React.useState(profile?.displayName ?? "");
+  const [college, setCollege] = React.useState(profile?.college ?? "");
+  const [course, setCourse] = React.useState(profile?.course ?? "");
+  const [batchSection, setBatchSection] = React.useState(profile?.batchSection ?? "");
+  const [timezone, setTimezone] = React.useState(profile?.timezone ?? "UTC");
+  const [timeFormat, setTimeFormat] = React.useState<"12h" | "24h">(profile?.timeFormat ?? "12h");
+  const [defaultTarget, setDefaultTarget] = React.useState(profile?.defaultTargetPercent ?? 75);
 
   // Backup / Restore
   const [encryptPassword, setEncryptPassword] = React.useState("");
@@ -64,25 +54,9 @@ export default function SettingsPage() {
   );
   const [confirmCrossAccount, setConfirmCrossAccount] = React.useState(false);
 
-  // Account deletion
-  const [deleteOpen, setDeleteOpen] = React.useState(false);
-  const [deleteTyped, setDeleteTyped] = React.useState("");
-
   const [error, setError] = React.useState<string | null>(null);
   const [info, setInfo] = React.useState<string | null>(null);
   const [busy, setBusy] = React.useState(false);
-
-  React.useEffect(() => {
-    if (profile) {
-      setDisplayName(profile.displayName);
-      setCollege(profile.college);
-      setCourse(profile.course);
-      setBatchSection(profile.batchSection ?? "");
-      setTimezone(profile.timezone);
-      setTimeFormat(profile.timeFormat);
-      setDefaultTarget(profile.defaultTargetPercent);
-    }
-  }, [profile]);
 
   async function saveProfile(e: React.FormEvent) {
     e.preventDefault();
@@ -90,7 +64,7 @@ export default function SettingsPage() {
     setInfo(null);
     setBusy(true);
     try {
-      const res = await fetch("/api/profile", {
+      const res = await accountFetch("/api/profile", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -126,7 +100,7 @@ export default function SettingsPage() {
     }
     setBusy(true);
     try {
-      const res = await fetch("/api/backup/export", { cache: "no-store" });
+      const res = await accountFetch("/api/backup/export", { cache: "no-store" });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error ?? "Backup export failed");
 
@@ -160,7 +134,7 @@ export default function SettingsPage() {
 
   async function runRestorePreview(payload: unknown) {
     setError(null);
-    const res = await fetch("/api/backup/restore", {
+    const res = await accountFetch("/api/backup/restore", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ action: "preview", payload }),
@@ -220,7 +194,7 @@ export default function SettingsPage() {
     setError(null);
     setBusy(true);
     try {
-      const res = await fetch("/api/backup/restore", {
+      const res = await accountFetch("/api/backup/restore", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -240,34 +214,6 @@ export default function SettingsPage() {
       );
     } catch (err) {
       setError(err instanceof Error ? err.message : "Restore failed");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function handleDeleteAccount() {
-    if (deleteTyped !== "DELETE") return;
-    setError(null);
-    setBusy(true);
-    try {
-      const res = await fetch("/api/account", {
-        method: "DELETE",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ confirmationText: "DELETE" }),
-      });
-      const json = await res.json();
-      if (!res.ok) {
-        setError(json.error ?? "Account deletion failed.");
-        return;
-      }
-      if (userId) {
-        await clearUserOfflineDb(userId);
-      }
-      const supabase = createSupabaseBrowserClient();
-      await supabase.auth.signOut();
-      router.replace("/login");
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Account deletion failed");
     } finally {
       setBusy(false);
     }
@@ -553,62 +499,13 @@ export default function SettingsPage() {
         </Card>
       </div>
 
-      {/* Danger Zone: Account Deletion */}
       <Card className="border-red-200 dark:border-red-900/60">
         <CardHeader>
-          <CardTitle className="text-red-600 dark:text-red-400">
-            Delete Account
-          </CardTitle>
-          <CardDescription>
-            Permanently deletes your Study Management data from Neon, removes
-            your Supabase login identity, and clears local offline storage.
-          </CardDescription>
+          <CardTitle>Delete Account</CardTitle>
+          <CardDescription>Account deletion is temporarily unavailable during the authentication migration. Your data remains intact.</CardDescription>
         </CardHeader>
-        <CardContent>
-          <Button
-            variant="danger"
-            disabled={!isOnline}
-            onClick={() => {
-              setDeleteTyped("");
-              setDeleteOpen(true);
-            }}
-          >
-            <Trash2 className="h-4 w-4" />
-            Delete My Account
-          </Button>
-        </CardContent>
+        <CardContent><Button type="button" variant="danger" disabled>Delete My Account</Button></CardContent>
       </Card>
-
-      <Dialog open={deleteOpen} onOpenChange={setDeleteOpen}>
-        <DialogContent>
-          <DialogTitle>Confirm Permanent Account Deletion</DialogTitle>
-          <DialogDescription>
-            This cannot be undone. Export a backup first if you want to keep a
-            copy of your attendance records. Type <strong>DELETE</strong> below
-            to confirm.
-          </DialogDescription>
-          <div className="mt-4 space-y-3">
-            <Input
-              aria-label="Type DELETE to confirm"
-              value={deleteTyped}
-              onChange={(e) => setDeleteTyped(e.target.value)}
-              placeholder="DELETE"
-            />
-            <div className="flex justify-end gap-2">
-              <Button variant="outline" onClick={() => setDeleteOpen(false)}>
-                Cancel
-              </Button>
-              <Button
-                variant="danger"
-                disabled={deleteTyped !== "DELETE" || busy}
-                onClick={() => void handleDeleteAccount()}
-              >
-                {busy ? "Deleting..." : "Permanently Delete"}
-              </Button>
-            </div>
-          </div>
-        </DialogContent>
-      </Dialog>
     </div>
   );
 }

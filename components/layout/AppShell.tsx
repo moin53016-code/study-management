@@ -120,13 +120,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     userId,
     authEmail,
     loading,
+    authError,
+    syncError,
+    syncNow,
     profile,
     unreadNotificationCount,
     signOutSafely,
   } = useAppData();
 
   React.useEffect(() => {
-    if (loading) return;
+    if (loading || authError) return;
     if (!userId) {
       router.replace("/login");
       return;
@@ -134,9 +137,17 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     if (profile && profile.onboardingStep !== "completed") {
       router.replace("/onboarding");
     }
-  }, [loading, userId, profile, router]);
+  }, [loading, authError, userId, profile, router]);
 
-  if (loading || !userId) {
+  if (authError || (!loading && userId && !profile && syncError)) {
+    return <div className="min-h-screen flex items-center justify-center px-4">
+      <div className="max-w-md space-y-3 text-center">
+        <p role="alert" className="text-sm text-red-600 dark:text-red-400">{authError ?? syncError}</p>
+        <button type="button" className="rounded-lg bg-indigo-600 px-4 py-2 text-sm text-white" onClick={() => authError ? window.location.reload() : void syncNow()}>Retry</button>
+      </div>
+    </div>;
+  }
+  if (loading || !userId || !profile || profile.onboardingStep !== "completed") {
     return (
       <div className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-slate-950">
         <div className="flex items-center gap-2 text-sm text-slate-600 dark:text-slate-300">

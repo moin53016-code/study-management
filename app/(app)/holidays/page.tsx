@@ -29,9 +29,14 @@ const DAYS = [
 ];
 
 export default function HolidaysPage() {
-  const { activeSemester, holidays, isOnline, syncNow } = useAppData();
+  const { activeSemester } = useAppData();
+  return <HolidaysContent key={activeSemester?.id ?? "none"} />;
+}
 
-  const [weeklyOffs, setWeeklyOffs] = React.useState<number[]>([0]);
+function HolidaysContent() {
+  const { activeSemester, holidays, isOnline, syncNow , accountFetch } = useAppData();
+
+  const [weeklyOffs, setWeeklyOffs] = React.useState<number[]>(activeSemester?.weeklyOffDays ?? [0]);
   const [weeklyOffConflict, setWeeklyOffConflict] = React.useState<
     Array<{ id: string; subjectName: string; classDate: string }>
   >([]);
@@ -61,12 +66,6 @@ export default function HolidaysPage() {
   const [success, setSuccess] = React.useState<string | null>(null);
   const [busy, setBusy] = React.useState(false);
 
-  React.useEffect(() => {
-    if (activeSemester) {
-      setWeeklyOffs(activeSemester.weeklyOffDays);
-    }
-  }, [activeSemester]);
-
   if (!activeSemester) {
     return (
       <div className="space-y-4">
@@ -93,7 +92,7 @@ export default function HolidaysPage() {
     }
     setBusy(true);
     try {
-      const res = await fetch(
+      const res = await accountFetch(
         `/api/semesters/${activeSemester.id}/weekly-off`,
         {
           method: "PUT",
@@ -135,7 +134,7 @@ export default function HolidaysPage() {
     }
     setBusy(true);
     try {
-      const res = await fetch("/api/holidays", {
+      const res = await accountFetch("/api/holidays", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -182,7 +181,7 @@ export default function HolidaysPage() {
     }
     setBusy(true);
     try {
-      const res = await fetch(`/api/holidays/${id}`, { method: "DELETE" });
+      const res = await accountFetch(`/api/holidays/${id}`, { method: "DELETE" });
       const json = await res.json();
       if (!res.ok) throw new Error(json.error ?? "Failed to remove holiday");
       await syncNow();
@@ -207,7 +206,7 @@ export default function HolidaysPage() {
         year: String(yr),
       });
       if (region.trim()) params.set("region", region.trim());
-      const res = await fetch(`/api/holidays?${params.toString()}`);
+      const res = await accountFetch(`/api/holidays?${params.toString()}`);
       const json = await res.json();
       if (!json.configured) {
         setSuggestionMsg(json.message);
@@ -230,7 +229,7 @@ export default function HolidaysPage() {
     setBusy(true);
     setError(null);
     try {
-      const res = await fetch("/api/holidays", {
+      const res = await accountFetch("/api/holidays", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

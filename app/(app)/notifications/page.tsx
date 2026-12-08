@@ -37,12 +37,13 @@ export default function NotificationsPage() {
     isOnline,
     syncNow,
     refreshNotifications,
+    accountFetch,
   } = useAppData();
 
-  const [enabled, setEnabled] = React.useState(false);
-  const [minutesBefore, setMinutesBefore] = React.useState<5 | 10 | 15 | 30>(10);
-  const [quietStart, setQuietStart] = React.useState("");
-  const [quietEnd, setQuietEnd] = React.useState("");
+  const [enabled, setEnabled] = React.useState(profile?.reminderEnabled ?? false);
+  const [minutesBefore, setMinutesBefore] = React.useState<5 | 10 | 15 | 30>(profile?.reminderMinutesBefore ?? 10);
+  const [quietStart, setQuietStart] = React.useState(profile?.quietHoursStart ?? "");
+  const [quietEnd, setQuietEnd] = React.useState(profile?.quietHoursEnd ?? "");
   const [isIosNotStandalone, setIsIosNotStandalone] = React.useState(false);
   const [pushSupported, setPushSupported] = React.useState(true);
   const [error, setError] = React.useState<string | null>(null);
@@ -50,16 +51,7 @@ export default function NotificationsPage() {
   const [busy, setBusy] = React.useState(false);
 
   React.useEffect(() => {
-    if (profile) {
-      setEnabled(profile.reminderEnabled);
-      setMinutesBefore(profile.reminderMinutesBefore);
-      setQuietStart(profile.quietHoursStart ?? "");
-      setQuietEnd(profile.quietHoursEnd ?? "");
-    }
-  }, [profile]);
-
-  React.useEffect(() => {
-    if (typeof window === "undefined") return;
+    const timer = window.setTimeout(() => {
     const ua = navigator.userAgent || "";
     const isIos =
       /iPad|iPhone|iPod/.test(ua) ||
@@ -74,6 +66,8 @@ export default function NotificationsPage() {
         "serviceWorker" in navigator &&
         "PushManager" in window
     );
+    }, 0);
+    return () => window.clearTimeout(timer);
   }, []);
 
   async function savePreferences(nextEnabled?: boolean) {
@@ -81,7 +75,7 @@ export default function NotificationsPage() {
     setInfo(null);
     setBusy(true);
     try {
-      const res = await fetch("/api/profile", {
+      const res = await accountFetch("/api/profile", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -133,7 +127,7 @@ export default function NotificationsPage() {
         applicationServerKey: urlBase64ToUint8Array(vapidKey) as unknown as BufferSource,
       });
       const raw = sub.toJSON();
-      const res = await fetch("/api/reminders/subscribe", {
+      const res = await accountFetch("/api/reminders/subscribe", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -166,7 +160,7 @@ export default function NotificationsPage() {
         const reg = await navigator.serviceWorker.ready;
         const sub = await reg.pushManager.getSubscription();
         if (sub) {
-          await fetch("/api/reminders/subscribe", {
+          await accountFetch("/api/reminders/subscribe", {
             method: "DELETE",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ endpoint: sub.endpoint }),
@@ -191,7 +185,7 @@ export default function NotificationsPage() {
     setInfo(null);
     setBusy(true);
     try {
-      const res = await fetch("/api/reminders/test", { method: "POST" });
+      const res = await accountFetch("/api/reminders/test", { method: "POST" });
       const json = await res.json();
       await refreshNotifications();
       if (!res.ok) {
@@ -211,7 +205,7 @@ export default function NotificationsPage() {
   }
 
   async function markRead(notificationId?: string) {
-    await fetch("/api/notifications", {
+    await accountFetch("/api/notifications", {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ notificationId }),

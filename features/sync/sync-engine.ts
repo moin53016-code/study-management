@@ -2,7 +2,6 @@ import {
   getOrCreateDeviceId,
   getStoredConflicts,
   getUserOfflineDb,
-  setStoredConflicts,
   type QueuedMutation,
 } from "@/lib/offline/db";
 import type {
@@ -18,6 +17,9 @@ import type {
   WeeklyClassSlot,
 } from "@/lib/types/domain";
 import { localDateTimeToUtc } from "@/lib/dates/timezone";
+import { ACCOUNT_HEADER, accountHeaders, accountMatches } from "@/lib/auth/account-binding";
+import { snapshotBelongsToAccount } from "@/lib/auth/snapshot-owner";
+import type { SyncBatchResult } from "@/lib/sync/processor";
 
 export type SyncState =
   | "offline"
@@ -43,10 +45,13 @@ export interface BootstrapSnapshot {
 
 export async function hydrateOfflineSnapshot(
   userId: string,
-  snapshot: BootstrapSnapshot
-): Promise<void> {
+  snapshot: BootstrapSnapshot,
+  signal?: AbortSignal
+): Promise<boolean> {
+  if (!snapshotBelongsToAccount(snapshot, userId)) throw new Error("Snapshot account mismatch.");
+  signal?.throwIfAborted();
   const db = getUserOfflineDb(userId);
-  await db.transaction(
+  return db.transaction(
     "rw",
     [
       db.profiles,
@@ -58,8 +63,11 @@ export async function hydrateOfflineSnapshot(
       db.occurrences,
       db.attendanceRecords,
       db.meta,
+      db.syncQueue,
     ],
     async () => {
+      signal?.throwIfAborted();
+      if (await db.syncQueue.count() > 0) return false;
       await db.profiles.clear();
       await db.profiles.put(snapshot.profile);
 
@@ -93,6 +101,8 @@ export async function hydrateOfflineSnapshot(
         key: "lastSyncedAt",
         value: new Date().toISOString(),
       });
+      signal?.throwIfAborted();
+      return true;
     }
   );
 }
@@ -359,121 +369,81 @@ export async function queueExtraClassOffline(params: {
   return mutationId;
 }
 
-export async function runSyncCycle(
+async function runSyncCycleInternal(
   userId: string,
-  semesterId?: string
+  semesterId?: string,
+  signal?: AbortSignal
 ): Promise<{
   ok: boolean;
   conflicts: SyncConflict[];
   snapshot: BootstrapSnapshot | null;
   error?: string;
+  status?: number;
 }> {
-  if (typeof navigator !== "undefined" && !navigator.onLine) {
-    return {
-      ok: false,
-      conflicts: await getStoredConflicts(userId),
-      snapshot: null,
-      error: "Offline",
-    };
-  }
-
+  const fail = async (error: string, status?: number) => ({
+    ok: false, conflicts: await getStoredConflicts(userId), snapshot: null, error, status,
+  });
+  if (typeof navigator !== "undefined" && navigator.onLine === false) return fail("Offline");
+  signal?.throwIfAborted();
   const db = getUserOfflineDb(userId);
   const deviceId = getOrCreateDeviceId();
-  const pending = await db.syncQueue.orderBy("createdAt").toArray();
-  let newConflicts: SyncConflict[] = [];
-
-  if (pending.length > 0) {
-    const res = await fetch("/api/sync", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        deviceId,
-        mutations: pending.map((m) => ({
-          mutationId: m.mutationId,
-          deviceId: m.deviceId,
-          createdAt: m.createdAt,
-          type: m.type,
-          payload: m.payload,
-        })),
-      }),
+  const pending = await db.syncQueue.orderBy("createdAt").limit(100).toArray();
+  // The server derives the true owner from the verified session and checks this header.
+  if (pending.length) {
+    const response = await fetch("/api/sync", {
+      method: "POST", credentials: "same-origin", cache: "no-store", signal,
+      headers: accountHeaders(userId, { "Content-Type": "application/json" }),
+      body: JSON.stringify({ deviceId, mutations: pending.map(m => ({
+        mutationId: m.mutationId, deviceId: m.deviceId, createdAt: m.createdAt,
+        type: m.type, payload: m.payload,
+      })) }),
     });
-
-    if (!res.ok) {
-      const errBody = await res.json().catch(() => ({}));
-      for (const m of pending) {
-        await db.syncQueue.update(m.mutationId, {
-          retryCount: m.retryCount + 1,
-          lastError: errBody.error ?? `HTTP ${res.status}`,
-        });
+    if (!response.ok) return fail(`Sync was not accepted (HTTP ${response.status}). Your changes are kept.`, response.status);
+    if (!accountMatches(response.headers.get(ACCOUNT_HEADER), userId)) return fail("Sync response account mismatch. Changes kept.", 409);
+    const result = await response.json() as SyncBatchResult;
+    signal?.throwIfAborted();
+    if (!Array.isArray(result.appliedIds) || !Array.isArray(result.alreadyProcessedIds)
+      || !Array.isArray(result.conflicts) || !Array.isArray(result.errors)) return fail("Invalid sync response. Changes kept.");
+    const submitted = new Set(pending.map(m => m.mutationId));
+    const failedIds = new Set(result.errors.map(m => m.mutationId));
+    const acknowledged = [...result.appliedIds, ...result.alreadyProcessedIds, ...result.conflicts.map(c => c.mutationId)];
+    if ([...acknowledged, ...failedIds].some(id => !submitted.has(id))) return fail("Unexpected sync acknowledgment. Changes kept.");
+    const done = new Set(acknowledged.filter(id => !failedIds.has(id)));
+    // Store conflicts and remove acknowledged mutations atomically; retain failed/unacknowledged rows.
+    await db.transaction("rw", [db.syncQueue, db.meta], async () => {
+      signal?.throwIfAborted();
+      const existing = await db.meta.get("conflicts");
+      const old = Array.isArray(existing?.value) ? existing.value as SyncConflict[] : [];
+      const received = result.conflicts.filter(c => done.has(c.mutationId));
+      if (received.length) await db.meta.put({ key: "conflicts", value: [
+        ...old.filter(c => !received.some(n => n.occurrenceId === c.occurrenceId)), ...received,
+      ] });
+      for (const id of done) await db.syncQueue.delete(id);
+      for (const err of result.errors) {
+        const item = await db.syncQueue.get(err.mutationId);
+        if (item) await db.syncQueue.update(item.mutationId, { retryCount: item.retryCount + 1, lastError: err.message });
       }
-      return {
-        ok: false,
-        conflicts: await getStoredConflicts(userId),
-        snapshot: null,
-        error: errBody.error ?? "Sync failed",
-      };
-    }
-
-    const syncResult = await res.json();
-    const doneIds = new Set<string>([
-      ...(syncResult.appliedIds ?? []),
-      ...(syncResult.alreadyProcessedIds ?? []),
-      ...((syncResult.conflicts ?? []).map((c: SyncConflict) => c.mutationId) ?? []),
-    ]);
-
-    for (const id of doneIds) {
-      await db.syncQueue.delete(id);
-    }
-
-    if (Array.isArray(syncResult.conflicts) && syncResult.conflicts.length > 0) {
-      const existingConflicts = await getStoredConflicts(userId);
-      const merged = [
-        ...existingConflicts.filter(
-          (e) =>
-            !syncResult.conflicts.some(
-              (n: SyncConflict) => n.occurrenceId === e.occurrenceId
-            )
-        ),
-        ...syncResult.conflicts,
-      ];
-      await setStoredConflicts(userId, merged);
-      newConflicts = merged;
-    }
-
-    if (Array.isArray(syncResult.errors) && syncResult.errors.length > 0) {
-      for (const errItem of syncResult.errors) {
-        const m = await db.syncQueue.get(errItem.mutationId);
-        if (m) {
-          await db.syncQueue.update(m.mutationId, {
-            retryCount: m.retryCount + 1,
-            lastError: errItem.message,
-          });
-        }
-      }
-    }
+    });
+    // Do not overwrite optimistic local edits with a server snapshot while mutations remain.
+    if (await db.syncQueue.count() > 0) return fail("Some changes remain pending. Your local edits are kept; retry sync.");
   }
+  signal?.throwIfAborted();
+  const url = semesterId ? `/api/bootstrap?semesterId=${encodeURIComponent(semesterId)}` : "/api/bootstrap";
+  const response = await fetch(url, { credentials: "same-origin", cache: "no-store", signal, headers: accountHeaders(userId) });
+  if (!response.ok) return fail(`Unable to refresh state (HTTP ${response.status}).`, response.status);
+  if (!accountMatches(response.headers.get(ACCOUNT_HEADER), userId)) return fail("Snapshot account mismatch.", 409);
+  const snapshot = await response.json() as BootstrapSnapshot;
+  signal?.throwIfAborted();
+  if (!snapshotBelongsToAccount(snapshot, userId)) return fail("Snapshot contains an unexpected account.", 409);
+  const hydrated = await hydrateOfflineSnapshot(userId, snapshot, signal);
+  if (!hydrated) return fail("New local changes are pending; snapshot refresh postponed.");
+  return { ok: true, conflicts: await getStoredConflicts(userId), snapshot };
+}
 
-  const bootstrapUrl = semesterId
-    ? `/api/bootstrap?semesterId=${encodeURIComponent(semesterId)}`
-    : "/api/bootstrap";
-  const bootRes = await fetch(bootstrapUrl, { cache: "no-store" });
-  if (!bootRes.ok) {
-    return {
-      ok: false,
-      conflicts: await getStoredConflicts(userId),
-      snapshot: null,
-      error: `Failed to refresh server state (HTTP ${bootRes.status})`,
-    };
+/** Serialize sync cycles for one account across tabs when supported by the browser. */
+export async function runSyncCycle(userId: string, semesterId?: string, signal?: AbortSignal): ReturnType<typeof runSyncCycleInternal> {
+  if (typeof navigator !== "undefined" && navigator.locks) {
+    return navigator.locks.request(`study-management-neon-sync:${encodeURIComponent(userId)}`, { signal }, () => runSyncCycleInternal(userId, semesterId, signal));
   }
-
-  const snapshot = (await bootRes.json()) as BootstrapSnapshot;
-  await hydrateOfflineSnapshot(userId, snapshot);
-
-  return {
-    ok: true,
-    conflicts: newConflicts.length
-      ? newConflicts
-      : await getStoredConflicts(userId),
-    snapshot,
-  };
+  return runSyncCycleInternal(userId, semesterId, signal);
 }

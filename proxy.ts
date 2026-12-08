@@ -1,57 +1,17 @@
-import { NextResponse, type NextRequest } from "next/server";
-import {
-  createServerClient,
-  type CookieOptions,
-} from "@supabase/ssr";
+import { NextRequest, NextResponse } from "next/server";
 
-export async function proxy(request: NextRequest) {
-  let response = NextResponse.next({
-    request,
-  });
-
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-
-  if (!url || !anonKey) {
-    return response;
+/** Do not redirect offline app shells here. Protected API routes enforce authentication. */
+export function proxy(req: NextRequest) {
+  const response = NextResponse.next();
+  const pathname = req.nextUrl.pathname.replace(/\/+$/, "") || "/";
+  if (["/login", "/signup", "/verify-email", "/forgot-password", "/reset-password", "/onboarding"].includes(pathname)
+      || pathname.startsWith("/api/") || pathname.startsWith("/auth/")) {
+    response.headers.set("Cache-Control", "private, no-store");
+    response.headers.set("Referrer-Policy", "no-referrer");
   }
-
-  const supabase = createServerClient(url, anonKey, {
-    cookies: {
-      getAll() {
-        return request.cookies.getAll();
-      },
-
-      setAll(
-        cookiesToSet: Array<{
-          name: string;
-          value: string;
-          options: CookieOptions;
-        }>
-      ) {
-        cookiesToSet.forEach(({ name, value }) =>
-          request.cookies.set(name, value)
-        );
-
-        response = NextResponse.next({
-          request,
-        });
-
-        cookiesToSet.forEach(({ name, value, options }) =>
-          response.cookies.set(name, value, options)
-        );
-      },
-    },
-  });
-
-  // Refresh existing Supabase session cookies during migration.
-  await supabase.auth.getUser();
-
   return response;
 }
 
 export const config = {
-  matcher: [
-    "/((?!_next/static|_next/image|favicon.ico|sw\\.js|manifest\\.webmanifest|icons/.*).*)",
-  ],
+  matcher: ["/((?!_next/static|_next/image|favicon.ico|sw\\.js|manifest\\.webmanifest|icons/.*).*)"],
 };

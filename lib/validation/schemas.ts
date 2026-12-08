@@ -165,7 +165,7 @@ export const backupPayloadSchema = z.object({
   format: z.literal("study-management-backup"),
   schemaVersion: z.literal(1),
   exportedAt: z.string(),
-  ownerAuthUserId: z.string().uuid(),
+  ownerAuthUserId: z.string().min(1).max(1024),
   ownerEmail: z.string().email().optional(),
   data: z.object({
     semesters: z.array(z.record(z.unknown())),

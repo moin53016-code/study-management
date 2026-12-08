@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { useLiveQuery } from "dexie-react-hooks";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import {
   clearUserOfflineDb,
   getPendingMutationCount,
@@ -18,10 +18,9 @@ import {
   runSyncCycle,
   type SyncState,
 } from "@/features/sync/sync-engine";
-import {
-  createSupabaseBrowserClient,
-  isSupabaseConfigured,
-} from "@/lib/auth/supabase-browser";
+import { authClient, AUTH_PREVIEW_ONLY } from "@/lib/auth/client";
+import { accountHeaders } from "@/lib/auth/account-binding";
+import { readApplicationSession, notifyAuthSessionChanged, SESSION_EVENT, SESSION_STORAGE_KEY, subscribeOnline, onlineSnapshot, serverOnlineSnapshot, type BrowserIdentity } from "@/lib/auth/browser-session";
 import type {
   AttendanceRecord,
   AttendanceStatus,
@@ -48,6 +47,8 @@ interface AppDataContextValue {
   userId: string | null;
   authEmail: string | null;
   loading: boolean;
+  authError: string | null;
+  accountFetch: (url: string, init?: RequestInit) => Promise<Response>;
   isOnline: boolean;
   syncState: SyncState;
   syncError: string | null;
@@ -106,62 +107,151 @@ interface AppDataContextValue {
 
 const AppDataContext = React.createContext<AppDataContextValue | null>(null);
 
+interface SessionState {
+  identity: BrowserIdentity | null;
+  loading: boolean;
+  error: string | null;
+}
+const EMPTY_CONFLICTS: SyncConflict[] = [];
+
+/** Account-scoped subtree is remounted on identity changes, not reused for another account. */
 export function AppDataProvider({ children }: { children: React.ReactNode }) {
+  const pathname = usePathname();
+  const [state, setState] = React.useState<SessionState>({ identity: null, loading: true, error: null });
+
+  React.useEffect(() => {
+    if ("serviceWorker" in navigator) {
+      void navigator.serviceWorker.register("/sw.js").catch(() => undefined);
+    }
+  }, []);
+
+  React.useEffect(() => {
+    if (AUTH_PREVIEW_ONLY) return;
+    let disposed = false;
+    let request: AbortController | null = null;
+
+    function refresh() {
+      request?.abort();
+      if (!navigator.onLine) {
+        // In-memory authorization only. Never infer identity from IndexedDB/localStorage.
+        setState(previous => previous.identity
+          ? { ...previous, loading: false }
+          : { identity: null, loading: false, error: "Connect to the internet and sign in to open your study data." });
+        return;
+      }
+      const controller = new AbortController();
+      request = controller;
+      void readApplicationSession(controller.signal).then(identity => {
+        if (!disposed && !controller.signal.aborted) {
+          setState(previous => previous.identity?.id === identity?.id && previous.identity?.email === identity?.email
+            && previous.identity?.name === identity?.name && !previous.loading && !previous.error
+            ? previous : { identity, loading: false, error: null });
+        }
+      }).catch(() => {
+        if (!disposed && !controller.signal.aborted) {
+          setState({ identity: null, loading: false, error: "Unable to verify your session. Reconnect or reload to try again." });
+        }
+      });
+    }
+    function invalidate() {
+      request?.abort();
+      // Explicit sign-out/account-change event locks the previous account immediately.
+      setState({ identity: null, loading: true, error: null });
+      refresh();
+    }
+    function onStorage(event: StorageEvent) {
+      if (event.key === SESSION_STORAGE_KEY || event.key === null) invalidate();
+    }
+    function onVisibility() {
+      if (document.visibilityState === "visible") refresh();
+    }
+    // Schedule initial browser work after mounting; no synchronous effect state initialization.
+    const start = window.setTimeout(refresh, 0);
+    const interval = window.setInterval(() => {
+      if (document.visibilityState === "visible" && navigator.onLine) refresh();
+    }, 30000);
+    window.addEventListener("focus", refresh);
+    window.addEventListener("online", refresh);
+    window.addEventListener("offline", refresh);
+    window.addEventListener(SESSION_EVENT, invalidate);
+    window.addEventListener("storage", onStorage);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      disposed = true;
+      request?.abort();
+      window.clearTimeout(start);
+      window.clearInterval(interval);
+      window.removeEventListener("focus", refresh);
+      window.removeEventListener("online", refresh);
+      window.removeEventListener("offline", refresh);
+      window.removeEventListener(SESSION_EVENT, invalidate);
+      window.removeEventListener("storage", onStorage);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [pathname]);
+
+  const identity = AUTH_PREVIEW_ONLY ? null : state.identity;
+  return <ScopedAppDataProvider key={identity ? `account:${identity.id}` : "signed-out"}
+    identity={identity} loading={!AUTH_PREVIEW_ONLY && state.loading}
+    authError={AUTH_PREVIEW_ONLY ? null : state.error}>{children}</ScopedAppDataProvider>;
+}
+
+function ScopedAppDataProvider({ children, identity, loading, authError }: {
+  children: React.ReactNode;
+  identity: BrowserIdentity | null;
+  loading: boolean;
+  authError: string | null;
+}) {
   const router = useRouter();
   const { setTheme } = useTheme();
-  const [userId, setUserId] = React.useState<string | null>(null);
-  const [authEmail, setAuthEmail] = React.useState<string | null>(null);
-  const [loading, setLoading] = React.useState(true);
-  const [isOnline, setIsOnline] = React.useState(true);
+  const userId = identity?.id ?? null;
+  const authEmail = identity?.email ?? null;
+  const isOnline = React.useSyncExternalStore(subscribeOnline, onlineSnapshot, serverOnlineSnapshot);
   const [syncState, setSyncState] = React.useState<SyncState>("synced");
   const [syncError, setSyncError] = React.useState<string | null>(null);
   const [selectedSemesterId, setSelectedSemesterId] = React.useState<string | null>(null);
   const [notifications, setNotifications] = React.useState<NotificationItem[]>([]);
-  const [conflicts, setConflicts] = React.useState<SyncConflict[]>([]);
   const [undoToast, setUndoToast] = React.useState<UndoToast | null>(null);
   const [logoutConfirmOpen, setLogoutConfirmOpen] = React.useState(false);
   const [logoutPendingCount, setLogoutPendingCount] = React.useState(0);
-  const syncInFlightRef = React.useRef(false);
+  const syncInFlightRef = React.useRef<Promise<void> | null>(null);
+  const requestControllerRef = React.useRef<AbortController | null>(null);
+  const closingRef = React.useRef(false);
+  const mountedRef = React.useRef(false);
+  const [logoutBusy, setLogoutBusy] = React.useState(false);
+  const [logoutError, setLogoutError] = React.useState<string | null>(null);
 
-  // Register Service Worker
   React.useEffect(() => {
-    if (typeof window !== "undefined" && "serviceWorker" in navigator) {
-      navigator.serviceWorker.register("/sw.js").catch(() => undefined);
-    }
-    setIsOnline(typeof navigator !== "undefined" ? navigator.onLine : true);
-    const onOnline = () => setIsOnline(true);
-    const onOffline = () => {
-      setIsOnline(false);
-      setSyncState("offline");
-    };
-    window.addEventListener("online", onOnline);
-    window.addEventListener("offline", onOffline);
+    mountedRef.current = true;
+    const controller = new AbortController();
+    requestControllerRef.current = controller;
     return () => {
-      window.removeEventListener("online", onOnline);
-      window.removeEventListener("offline", onOffline);
+      mountedRef.current = false;
+      controller.abort();
+      requestControllerRef.current = null;
     };
   }, []);
 
-  // Resolve authenticated Supabase user
-  React.useEffect(() => {
-    if (!isSupabaseConfigured()) {
-      setLoading(false);
-      return;
+  /** Every app request is bound to this subtree's verified identity. */
+  const accountFetch = React.useCallback(async (url: string, init?: RequestInit): Promise<Response> => {
+    if (!userId || closingRef.current || !mountedRef.current) throw new Error("Sign in again before making changes.");
+    if (!url.startsWith("/api/") || url.startsWith("/api/auth/")) throw new Error("Invalid application API path.");
+    const signal = requestControllerRef.current?.signal;
+    if (signal?.aborted) throw new Error("Your account changed. Try again.");
+    const response = await fetch(url, {
+      ...init, credentials: "same-origin", cache: "no-store",
+      headers: accountHeaders(userId, init?.headers),
+      signal: init?.signal && signal ? AbortSignal.any([init.signal, signal]) : init?.signal ?? signal,
+    });
+    if (response.status === 401 || response.status === 403 || response.status === 409) {
+      const body = await response.clone().json().catch(() => null);
+      if (response.status === 401 || body?.code === "ACCOUNT_MISMATCH" || body?.code === "EMAIL_NOT_VERIFIED") {
+        window.dispatchEvent(new Event(SESSION_EVENT));
+      }
     }
-    const supabase = createSupabaseBrowserClient();
-    supabase.auth.getUser().then(({ data }) => {
-      setUserId(data.user?.id ?? null);
-      setAuthEmail(data.user?.email ?? null);
-      setLoading(false);
-    });
-
-    const { data: sub } = supabase.auth.onAuthStateChange((_event, session) => {
-      setUserId(session?.user?.id ?? null);
-      setAuthEmail(session?.user?.email ?? null);
-    });
-
-    return () => sub.subscription.unsubscribe();
-  }, []);
+    if (signal?.aborted) throw new Error("Your account changed. Try again.");
+    return response;
+  }, [userId]);
 
   // Reactive Dexie queries scoped strictly to userId
   const offlineData = useLiveQuery(async () => {
@@ -191,7 +281,7 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
       getStoredConflicts(userId),
     ]);
     return {
-      profile: profiles[0] ?? null,
+      profile: profiles.find(item => item.authUserId === userId) ?? null,
       semesters,
       subjects,
       timetableVersions,
@@ -205,7 +295,7 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
   }, [userId]);
 
   const profile = offlineData?.profile ?? null;
-  const semesters = offlineData?.semesters ?? [];
+  const semesters = React.useMemo(() => offlineData?.semesters ?? [], [offlineData?.semesters]);
   const activeSemester =
     semesters.find((s) => s.status === "active") ?? null;
   const selectedSemester =
@@ -265,11 +355,7 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
 
   const pendingCount = offlineData?.pendingCount ?? 0;
 
-  React.useEffect(() => {
-    if (offlineData?.storedConflicts) {
-      setConflicts(offlineData.storedConflicts);
-    }
-  }, [offlineData?.storedConflicts]);
+  const conflicts = offlineData?.storedConflicts ?? EMPTY_CONFLICTS;
 
   React.useEffect(() => {
     if (profile?.theme) {
@@ -278,76 +364,78 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
   }, [profile?.theme, setTheme]);
 
   const refreshNotifications = React.useCallback(async () => {
-    if (!userId || !isOnline) return;
+    if (!userId || !isOnline || closingRef.current) return;
     try {
-      const res = await fetch("/api/notifications", { cache: "no-store" });
+      const res = await accountFetch("/api/notifications");
       if (res.ok) {
         const data = await res.json();
-        setNotifications(data.notifications ?? []);
+        if (mountedRef.current && Array.isArray(data.notifications)
+          && data.notifications.every((item: NotificationItem) => item.userId === userId)) {
+          setNotifications(data.notifications);
+        }
       }
-    } catch {
-      // Offline — keep existing notifications
-    }
-  }, [userId, isOnline]);
+    } catch { /* Keep current account's notifications on transient failure. */ }
+  }, [userId, isOnline, accountFetch]);
 
   const syncNow = React.useCallback(async () => {
-    if (!userId) return;
-    if (!navigator.onLine) {
-      setSyncState("offline");
-      return;
-    }
-    if (syncInFlightRef.current) return;
-    syncInFlightRef.current = true;
+    if (!userId || closingRef.current || !mountedRef.current) return;
+    if (!navigator.onLine) { setSyncState("offline"); return; }
+    if (syncInFlightRef.current) return syncInFlightRef.current;
+    const signal = requestControllerRef.current?.signal;
+    if (!signal || signal.aborted) return;
     setSyncState("syncing");
     setSyncError(null);
-    try {
-      const res = await runSyncCycle(userId, selectedSemesterId ?? undefined);
-      setConflicts(res.conflicts);
-      if (res.ok) {
-        setSyncState("synced");
-        await refreshNotifications();
-      } else {
-        setSyncError(res.error ?? "Sync failed");
-        setSyncState(navigator.onLine ? "sync_failed" : "offline");
+    const task = (async () => {
+      try {
+        const result = await runSyncCycle(userId, selectedSemesterId ?? undefined, signal);
+        if (signal.aborted || !mountedRef.current) return;
+        if (result.ok) {
+          setSyncState("synced");
+          await refreshNotifications();
+        } else {
+          setSyncState(navigator.onLine ? "sync_failed" : "offline");
+          setSyncError(result.error ?? "Sync failed");
+          if (result.status === 401 || result.status === 403 || result.status === 409) {
+            window.dispatchEvent(new Event(SESSION_EVENT));
+          }
+        }
+      } catch (err) {
+        if (!signal.aborted && mountedRef.current) {
+          setSyncState(navigator.onLine ? "sync_failed" : "offline");
+          setSyncError(err instanceof Error ? err.message : "Sync failed");
+        }
       }
-    } catch (err) {
-      setSyncError(err instanceof Error ? err.message : "Sync failed");
-      setSyncState(navigator.onLine ? "sync_failed" : "offline");
-    } finally {
-      syncInFlightRef.current = false;
-    }
+    })();
+    syncInFlightRef.current = task;
+    try { await task; }
+    finally { if (syncInFlightRef.current === task) syncInFlightRef.current = null; }
   }, [userId, selectedSemesterId, refreshNotifications]);
 
-  // Trigger sync on startup, semester switch, online recovery, and app visibility return
   React.useEffect(() => {
-    if (!userId) return;
-    syncNow();
-  }, [userId, selectedSemesterId, syncNow]);
+    if (!userId || !isOnline) return;
+    // Re-run for a changed semester even if a previous request is finishing.
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      const previous = syncInFlightRef.current;
+      if (previous) await previous;
+      if (!cancelled) await syncNow();
+    }, 0);
+    return () => { cancelled = true; window.clearTimeout(timer); };
+  }, [userId, isOnline, selectedSemesterId, syncNow]);
 
   React.useEffect(() => {
     if (!userId) return;
-    const onOnline = () => syncNow();
     const onVisible = () => {
-      if (document.visibilityState === "visible" && navigator.onLine) {
-        syncNow();
-      }
+      if (document.visibilityState === "visible" && navigator.onLine) void syncNow();
     };
-    window.addEventListener("online", onOnline);
     document.addEventListener("visibilitychange", onVisible);
-    return () => {
-      window.removeEventListener("online", onOnline);
-      document.removeEventListener("visibilitychange", onVisible);
-    };
+    return () => document.removeEventListener("visibilitychange", onVisible);
   }, [userId, syncNow]);
 
-  // Retry failed/pending mutations gently every 30s when online
   React.useEffect(() => {
     if (!userId || pendingCount === 0 || !isOnline) return;
-    setSyncState("sync_pending");
-    const timer = setTimeout(() => {
-      syncNow();
-    }, 15000);
-    return () => clearTimeout(timer);
+    const timer = window.setInterval(() => { void syncNow(); }, 15000);
+    return () => window.clearInterval(timer);
   }, [userId, pendingCount, isOnline, syncNow]);
 
   const markAttendanceAction = React.useCallback(
@@ -358,7 +446,7 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
       reason?: string;
       allowArchivedCorrection?: boolean;
     }) => {
-      if (!userId || !selectedSemester) return;
+      if (!userId || !selectedSemester || closingRef.current || !mountedRef.current) return;
       await queueAttendanceMarkOffline({
         userId,
         semesterId: selectedSemester.id,
@@ -376,6 +464,7 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
             ? "Returned class to unmarked"
             : `Marked ${params.status === "present" ? "Present" : "Absent"}`,
         undo: async () => {
+            if (closingRef.current || !mountedRef.current) return;
           await queueAttendanceMarkOffline({
             userId,
             semesterId: selectedSemester.id,
@@ -401,7 +490,7 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
       status: "present" | "absent";
       overwriteExisting: boolean;
     }) => {
-      if (!userId || !selectedSemester) return;
+      if (!userId || !selectedSemester || closingRef.current || !mountedRef.current) return;
       await queueBulkAttendanceOffline({
         userId,
         semesterId: selectedSemester.id,
@@ -423,7 +512,7 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
       action: "cancel" | "restore";
       reason?: string;
     }) => {
-      if (!userId) return;
+      if (!userId || closingRef.current || !mountedRef.current) return;
       await queueOccurrenceStatusOffline({
         userId,
         occurrenceId: params.occurrenceId,
@@ -435,6 +524,7 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
         setUndoToast({
           message: "Class cancelled",
           undo: async () => {
+            if (closingRef.current || !mountedRef.current) return;
             await queueOccurrenceStatusOffline({
               userId,
               occurrenceId: params.occurrenceId,
@@ -463,7 +553,7 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
       color: string;
       confirmHolidayOverride: boolean;
     }) => {
-      if (!userId || !selectedSemester) return;
+      if (!userId || !selectedSemester || closingRef.current || !mountedRef.current) return;
       await queueExtraClassOffline({
         userId,
         semester: selectedSemester,
@@ -479,10 +569,10 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
 
   const resolveConflictAction = React.useCallback(
     async (conflict: SyncConflict, choice: "keep_mine" | "use_server") => {
-      if (!userId) return;
+      if (!userId || closingRef.current || !mountedRef.current) return;
       if (choice === "keep_mine") {
         // Force overwrite on server without baseVersion check
-        const res = await fetch("/api/attendance/mark", {
+        const res = await accountFetch("/api/attendance/mark", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -499,33 +589,72 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
         (c) => c.occurrenceId !== conflict.occurrenceId
       );
       await setStoredConflicts(userId, remaining);
-      setConflicts(remaining);
       await syncNow();
     },
-    [userId, conflicts, syncNow]
+    [userId, conflicts, syncNow, accountFetch]
   );
 
-  const performLogout = React.useCallback(async () => {
-    const supabase = createSupabaseBrowserClient();
-    const uid = userId;
-    await supabase.auth.signOut();
-    if (uid) {
-      await clearUserOfflineDb(uid);
+  const performLogout = React.useCallback(async (discard = false) => {
+    if (!userId || closingRef.current) return;
+    if (!navigator.onLine) {
+      setLogoutError("Reconnect to securely sign out. Your offline changes have been kept.");
+      setLogoutConfirmOpen(true);
+      return;
     }
-    setUserId(null);
-    setAuthEmail(null);
-    setLogoutConfirmOpen(false);
-    router.replace("/login");
-  }, [userId, router]);
-
-  const signOutSafely = React.useCallback(async () => {
-    if (userId) {
-      const count = await getPendingMutationCount(userId);
-      if (count > 0) {
-        setLogoutPendingCount(count);
+    closingRef.current = true;
+    setLogoutBusy(true);
+    setLogoutError(null);
+    try {
+      await syncInFlightRef.current;
+      const remaining = await getPendingMutationCount(userId);
+      if (remaining > 0 && !discard) {
+        setLogoutPendingCount(remaining);
         setLogoutConfirmOpen(true);
         return;
       }
+      // Never sign out a different account due to a stale tab.
+      const current = await readApplicationSession();
+      if (!current || current.id !== userId) {
+        notifyAuthSessionChanged();
+        return;
+      }
+      const { error } = await authClient.signOut();
+      if (error) throw error;
+      // Remove the browser's active push subscription on sign-out; other devices remain unaffected.
+      try {
+        const registration = await navigator.serviceWorker?.getRegistration();
+        const subscription = await registration?.pushManager.getSubscription();
+        if (subscription) await subscription.unsubscribe();
+        for (const notification of await registration?.getNotifications() ?? []) notification.close();
+      } catch { console.warn("Signed out; device notification cleanup could not be confirmed."); }
+      // Do not erase a newly queued mutation that appeared while signing out.
+      // An explicit discard authorizes deletion of this account's local database.
+      try {
+        if (discard || await getPendingMutationCount(userId) === 0) await clearUserOfflineDb(userId);
+      } catch {
+        console.warn("Signed out; local offline cleanup could not be confirmed.");
+      }
+      notifyAuthSessionChanged();
+      router.replace("/login");
+      router.refresh();
+    } catch {
+      if (mountedRef.current) {
+        setLogoutError("Unable to confirm sign-out. Local data has been kept. Please try again.");
+        setLogoutConfirmOpen(true);
+      }
+    } finally {
+      closingRef.current = false;
+      if (mountedRef.current) setLogoutBusy(false);
+    }
+  }, [userId, router]);
+
+  const signOutSafely = React.useCallback(async () => {
+    if (!userId || closingRef.current) return;
+    const count = await getPendingMutationCount(userId);
+    setLogoutPendingCount(count);
+    if (count > 0 || !navigator.onLine) {
+      setLogoutConfirmOpen(true);
+      return;
     }
     await performLogout();
   }, [userId, performLogout]);
@@ -538,6 +667,8 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
         userId,
         authEmail,
         loading,
+        authError,
+        accountFetch,
         isOnline,
         syncState: !isOnline ? "offline" : pendingCount > 0 && syncState === "synced" ? "sync_pending" : syncState,
         syncError,
@@ -608,9 +739,11 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
           <Alert variant="warning" className="mt-3">
             Sync before signing out so you do not lose offline attendance updates.
           </Alert>
+          {logoutError && <Alert variant="error" className="mt-2">{logoutError}</Alert>}
           <div className="mt-4 flex flex-wrap justify-end gap-2">
             <Button
               variant="outline"
+              disabled={logoutBusy}
               onClick={() => setLogoutConfirmOpen(false)}
             >
               Stay Signed In
@@ -618,6 +751,7 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
             {isOnline && (
               <Button
                 variant="primary"
+                disabled={logoutBusy}
                 onClick={async () => {
                   await syncNow();
                   const left = userId ? await getPendingMutationCount(userId) : 0;
@@ -631,7 +765,9 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
                 Sync &amp; Sign Out
               </Button>
             )}
-            <Button variant="danger" onClick={() => void performLogout()}>
+            <Button variant="danger" disabled={logoutBusy || !isOnline} onClick={() => {
+              if (window.confirm("Discard all unsynced changes for this account on this device?")) void performLogout(true);
+            }}>
               Discard &amp; Sign Out
             </Button>
           </div>

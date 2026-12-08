@@ -1,272 +1,99 @@
-/* Study Management Service Worker
-   App Shell Cache & Web Push */
-
-const CACHE_NAME = "study-mgmt-shell-v1";
-
-const APP_SHELL_ROUTES = [
-  "/today",
-  "/timetable",
-  "/attendance",
-  "/history",
-  "/semesters",
-  "/holidays",
-  "/settings",
-  "/notifications",
-  "/manifest.webmanifest",
-  "/icons/icon.svg",
-];
-
-const AUTH_PAGES = [
-  "/login",
-  "/signup",
-  "/verify-email",
-  "/forgot-password",
-  "/reset-password",
-  "/onboarding",
-];
+/* Study Management Service Worker — public app shell cache & Web Push */
+const CACHE_NAME = "study-mgmt-shell-v2";
+const APP_SHELL_ROUTES = ["/today", "/timetable", "/attendance", "/history", "/semesters", "/holidays", "/settings", "/notifications", "/manifest.webmanifest", "/icons/icon.svg"];
+const AUTH_PAGES = ["/login", "/signup", "/verify-email", "/forgot-password", "/reset-password", "/onboarding"];
 
 function isAuthPath(pathname) {
-  const normalized =
-    pathname.replace(/\/+$/, "") || "/";
-
-  return (
-    AUTH_PAGES.includes(normalized) ||
-    normalized === "/auth" ||
-    normalized.startsWith("/auth/") ||
-    normalized === "/api" ||
-    normalized.startsWith("/api/")
-  );
+  const p = pathname.replace(/\/+$/, "") || "/";
+  return AUTH_PAGES.includes(p) || p === "/auth" || p.startsWith("/auth/") || p === "/api" || p.startsWith("/api/");
 }
-
-self.addEventListener("install", (event) => {
-  event.waitUntil(
-    caches
-      .open(CACHE_NAME)
-      .then((cache) =>
-        cache
-          .addAll(APP_SHELL_ROUTES)
-          .catch(() => undefined)
-      )
-      .then(() => self.skipWaiting())
-  );
+function isPublicShell(response, source) {
+  if (!response.ok || response.redirected) return false;
+  const url = new URL(response.url || source, self.location.origin);
+  return url.origin === self.location.origin && APP_SHELL_ROUTES.includes(url.pathname) && !url.search && !isAuthPath(url.pathname)
+    && !/private|no-store/i.test(response.headers.get("Cache-Control") || "");
+}
+self.addEventListener("install", event => {
+  event.waitUntil((async () => {
+    const cache = await caches.open(CACHE_NAME);
+    await Promise.all(APP_SHELL_ROUTES.map(async route => {
+      try {
+        const res = await fetch(route, { cache: "reload", credentials: "same-origin" });
+        if (isPublicShell(res, route)) await cache.put(route, res);
+      } catch { /* Unavailable routes are not cached. */ }
+    }));
+    await self.skipWaiting();
+  })());
 });
-
-self.addEventListener("activate", (event) => {
-  event.waitUntil(
-    (async () => {
-      const keys = await caches.keys();
-
-      await Promise.all(
-        keys
-          .filter(
-            (key) =>
-              key.startsWith("study-mgmt-shell-") &&
-              key !== CACHE_NAME
-          )
-          .map((key) => caches.delete(key))
-      );
-
-      // Remove previously cached authentication
-      // pages, including URLs with reset tokens.
-      const cache =
-        await caches.open(CACHE_NAME);
-
-      const requests = await cache.keys();
-
-      await Promise.all(
-        requests
-          .filter((request) =>
-            isAuthPath(
-              new URL(request.url).pathname
-            )
-          )
-          .map((request) =>
-            cache.delete(request)
-          )
-      );
-
-      await self.clients.claim();
-    })()
-  );
-});
-
-self.addEventListener("fetch", (event) => {
-  const request = event.request;
-
-  if (request.method !== "GET") return;
-
-  const url = new URL(request.url);
-
-  if (
-    url.origin !== self.location.origin
-  ) {
-    return;
-  }
-
-  // Authentication pages, API responses and
-  // sensitive token URLs are network-only.
-  if (
-    isAuthPath(url.pathname) ||
-    url.searchParams.has("token") ||
-    url.searchParams.has("code")
-  ) {
-    return;
-  }
-
-  // Static assets: cache-first.
-  if (
-    url.pathname.startsWith("/_next/static/") ||
-    url.pathname.startsWith("/icons/")
-  ) {
-    event.respondWith(
-      caches.match(request).then((cached) => {
-        if (cached) return cached;
-
-        return fetch(request).then((response) => {
-          if (response && response.ok) {
-            const copy = response.clone();
-
-            caches
-              .open(CACHE_NAME)
-              .then((cache) =>
-                cache.put(request, copy)
-              )
-              .catch(() => undefined);
-          }
-
-          return response;
-        });
-      })
-    );
-
-    return;
-  }
-
-  // Academic app navigation: network-first
-  // with the existing offline fallback.
-  if (request.mode === "navigate") {
-    event.respondWith(
-      fetch(request)
-        .then((response) => {
-          if (response && response.ok) {
-            const responseUrl = new URL(
-              response.url || request.url
-            );
-
-            const cacheControl =
-              response.headers.get(
-                "Cache-Control"
-              ) || "";
-
-            if (
-              !isAuthPath(responseUrl.pathname) &&
-              !responseUrl.searchParams.has("token") &&
-              !responseUrl.searchParams.has("code") &&
-              !cacheControl.includes("no-store") &&
-              !cacheControl.includes("private")
-            ) {
-              const copy = response.clone();
-
-              caches
-                .open(CACHE_NAME)
-                .then((cache) =>
-                  cache.put(request, copy)
-                )
-                .catch(() => undefined);
-            }
-          }
-
-          return response;
-        })
-        .catch(async () => {
-          const cached =
-            await caches.match(request);
-
-          if (cached) return cached;
-
-          const fallback =
-            await caches.match("/today");
-
-          return (
-            fallback ||
-            new Response(
-              "<!doctype html><html><body><h1>Offline</h1><p>Open Study Management once online to cache screens for offline use.</p></body></html>",
-              {
-                headers: {
-                  "Content-Type": "text/html",
-                },
-              }
-            )
-          );
-        })
-    );
-  }
-});
-
-self.addEventListener("push", (event) => {
-  let payload = {
-    title: "Class Reminder",
-    body: "You have an upcoming class.",
-    url: "/today",
-  };
-
-  if (event.data) {
-    try {
-      payload = {
-        ...payload,
-        ...event.data.json(),
-      };
-    } catch {
-      payload.body = event.data.text();
+self.addEventListener("activate", event => {
+  event.waitUntil((async () => {
+    const keys = await caches.keys();
+    await Promise.all(keys.filter(key => key.startsWith("study-mgmt-shell-") && key !== CACHE_NAME).map(key => caches.delete(key)));
+    const cache = await caches.open(CACHE_NAME);
+    for (const request of await cache.keys()) {
+      const url = new URL(request.url);
+      if (isAuthPath(url.pathname) || url.searchParams.has("token") || url.searchParams.has("code")) await cache.delete(request);
     }
-  }
-
-  event.waitUntil(
-    self.registration.showNotification(
-      payload.title,
-      {
-        body: payload.body,
-        icon: "/icons/icon-192.png",
-        badge: "/icons/icon-192.png",
-        data: {
-          url: payload.url || "/today",
-        },
-      }
-    )
-  );
+    await self.clients.claim();
+  })());
 });
-
-self.addEventListener(
-  "notificationclick",
-  (event) => {
-    event.notification.close();
-
-    const targetUrl =
-      (
-        event.notification.data &&
-        event.notification.data.url
-      ) || "/today";
-
-    event.waitUntil(
-      self.clients
-        .matchAll({
-          type: "window",
-          includeUncontrolled: true,
-        })
-        .then((clients) => {
-          for (const client of clients) {
-            if ("focus" in client) {
-              client.navigate(targetUrl);
-              return client.focus();
-            }
-          }
-
-          if (self.clients.openWindow) {
-            return self.clients.openWindow(
-              targetUrl
-            );
-          }
-        })
-    );
+self.addEventListener("fetch", event => {
+  const req = event.request;
+  const url = new URL(req.url);
+  if (req.method !== "GET" || url.origin !== self.location.origin || isAuthPath(url.pathname)
+      || url.searchParams.has("token") || url.searchParams.has("code")) return;
+  if (url.pathname.startsWith("/_next/static/") || url.pathname.startsWith("/icons/")) {
+    event.respondWith((async () => {
+      const cached = await caches.match(req);
+      if (cached) return cached;
+      const response = await fetch(req);
+      if (response.ok && !response.redirected && !/private|no-store/i.test(response.headers.get("Cache-Control") || "")) {
+        const cache = await caches.open(CACHE_NAME);
+        await cache.put(req, response.clone()).catch(() => undefined);
+      }
+      return response;
+    })());
+    return;
   }
-);
+  if (req.mode === "navigate" && APP_SHELL_ROUTES.includes(url.pathname) && !url.search) {
+    event.respondWith((async () => {
+      try {
+        const response = await fetch(req);
+        if (isPublicShell(response, req.url)) {
+          const cache = await caches.open(CACHE_NAME);
+          await cache.put(req, response.clone()).catch(() => undefined);
+        }
+        return response;
+      } catch {
+        return (await caches.match(req)) || (await caches.match("/today")) || new Response(
+          "<!doctype html><html><body><h1>Offline</h1><p>Reconnect to verify your session and open Study Management.</p></body></html>",
+          { headers: { "Content-Type": "text/html", "Cache-Control": "no-store" } }
+        );
+      }
+    })());
+  }
+});
+self.addEventListener("push", event => {
+  let payload = { title: "Class Reminder", body: "You have an upcoming class.", url: "/today" };
+  if (event.data) {
+    try { payload = { ...payload, ...event.data.json() }; }
+    catch { payload.body = event.data.text(); }
+  }
+  event.waitUntil(self.registration.showNotification(payload.title, {
+    body: payload.body, icon: "/icons/icon-192.png", badge: "/icons/icon-192.png", data: { url: payload.url || "/today" },
+  }));
+});
+self.addEventListener("notificationclick", event => {
+  event.notification.close();
+  let target = "/today";
+  try {
+    const url = new URL(event.notification.data?.url || target, self.location.origin);
+    if (url.origin === self.location.origin && !isAuthPath(url.pathname)) target = url.pathname + url.search;
+  } catch { /* Use the default app route. */ }
+  event.waitUntil(self.clients.matchAll({ type: "window", includeUncontrolled: true }).then(async clients => {
+    for (const client of clients) {
+      if ("focus" in client) { await client.navigate(target); return client.focus(); }
+    }
+    return self.clients.openWindow(target);
+  }));
+});

@@ -10,7 +10,8 @@ test.describe("Study Management responsive & accessibility checks", () => {
     ).toBeVisible();
     await expect(
       page.getByRole("button", { name: "Continue with Google" })
-    ).toBeVisible();
+    ).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Sign in", exact: true })).toBeVisible();
     await expect(page.getByLabel("Email address")).toBeVisible();
     await expect(page.getByLabel("Password")).toBeVisible();
 
@@ -22,7 +23,7 @@ test.describe("Study Management responsive & accessibility checks", () => {
     );
     expect(overflow).toBe(false);
 
-    // Keyboard tab navigation reaches Google button
+    // Keyboard tab navigation reaches an interactive control
     await page.keyboard.press("Tab");
     const focusedTag = await page.evaluate(
       () => document.activeElement?.tagName
@@ -39,7 +40,7 @@ test.describe("Study Management responsive & accessibility checks", () => {
       page.getByRole("heading", { name: "Create your account" })
     ).toBeVisible();
     await expect(
-      page.getByRole("button", { name: "Send verification code" })
+      page.getByRole("button", { name: "Create account", exact: true })
     ).toBeVisible();
 
     await page.goto("/forgot-password");
@@ -87,7 +88,7 @@ test.describe("Study Management responsive & accessibility checks", () => {
           req.onerror = () => reject(req.error);
         });
 
-      const dbA = await openDb("StudyManagement_userA");
+      const dbA = await openDb("StudyManagement_neon_userA");
       await new Promise<void>((resolve, reject) => {
         const tx = dbA.transaction("syncQueue", "readwrite");
         tx.objectStore("syncQueue").put({
@@ -99,7 +100,7 @@ test.describe("Study Management responsive & accessibility checks", () => {
       });
       dbA.close();
 
-      const dbB = await openDb("StudyManagement_userB");
+      const dbB = await openDb("StudyManagement_neon_userB");
       const countB = await new Promise<number>((resolve, reject) => {
         const tx = dbB.transaction("syncQueue", "readonly");
         const req = tx.objectStore("syncQueue").count();
@@ -116,7 +117,7 @@ test.describe("Study Management responsive & accessibility checks", () => {
     await page.reload();
     const countAfterReload = await page.evaluate(async () => {
       const dbA = await new Promise<IDBDatabase>((resolve, reject) => {
-        const req = indexedDB.open("StudyManagement_userA", 1);
+        const req = indexedDB.open("StudyManagement_neon_userA", 1);
         req.onsuccess = () => resolve(req.result);
         req.onerror = () => reject(req.error);
       });
@@ -127,8 +128,8 @@ test.describe("Study Management responsive & accessibility checks", () => {
         req.onerror = () => reject(req.error);
       });
       dbA.close();
-      indexedDB.deleteDatabase("StudyManagement_userA");
-      indexedDB.deleteDatabase("StudyManagement_userB");
+      indexedDB.deleteDatabase("StudyManagement_neon_userA");
+      indexedDB.deleteDatabase("StudyManagement_neon_userB");
       return count;
     });
 

@@ -72,10 +72,13 @@ export default function TodayPage() {
   const tz = activeSemester?.timezone ?? profile?.timezone ?? "UTC";
   const todayStr = getTodayDateString(tz, now);
   const [selectedDate, setSelectedDate] = React.useState<string>(todayStr);
+  const [previousToday, setPreviousToday] = React.useState(todayStr);
 
-  React.useEffect(() => {
+  // Reset the date once when the local day changes; keep manual date navigation.
+  if (previousToday !== todayStr) {
+    setPreviousToday(todayStr);
     setSelectedDate(todayStr);
-  }, [todayStr]);
+  }
 
   const [extraOpen, setExtraOpen] = React.useState(false);
   const [bulkOverwriteConfirm, setBulkOverwriteConfirm] = React.useState<{

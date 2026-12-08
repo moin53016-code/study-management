@@ -15,46 +15,69 @@ const ThemeContext = React.createContext<ThemeContextValue>({
   setTheme: () => undefined,
 });
 
+const THEME_KEY = "study_mgmt_theme";
+const THEME_EVENT = "study-management:theme-changed";
+const DARK_QUERY = "(prefers-color-scheme: dark)";
+// A preference remains usable even if browser storage is blocked.
+let memoryPreference: ThemePreference | null = null;
+
+function readTheme(): ThemePreference {
+  if (memoryPreference !== null) return memoryPreference;
+  try {
+    const saved = window.localStorage.getItem(THEME_KEY);
+    return saved === "light" || saved === "dark" || saved === "system" ? saved : "system";
+  } catch {
+    return "system";
+  }
+}
+
+function subscribeTheme(onChange: () => void) {
+  const onStorage = (event: StorageEvent) => {
+    if (event.key === THEME_KEY || event.key === null) {
+      memoryPreference = null;
+      onChange();
+    }
+  };
+  window.addEventListener(THEME_EVENT, onChange);
+  window.addEventListener("storage", onStorage);
+  return () => {
+    window.removeEventListener(THEME_EVENT, onChange);
+    window.removeEventListener("storage", onStorage);
+  };
+}
+
+function subscribeSystemTheme(onChange: () => void) {
+  const media = window.matchMedia(DARK_QUERY);
+  media.addEventListener("change", onChange);
+  return () => media.removeEventListener("change", onChange);
+}
+
+function readSystemDark(): boolean {
+  return window.matchMedia(DARK_QUERY).matches;
+}
+
+// Deterministic server snapshots avoid a hydration mismatch.
+const serverTheme = (): ThemePreference => "system";
+const serverSystemDark = () => false;
+
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
-  const [theme, setThemeState] = React.useState<ThemePreference>("system");
-  const [resolvedTheme, setResolvedTheme] = React.useState<"light" | "dark">("light");
-
-  const applyTheme = React.useCallback((pref: ThemePreference) => {
-    const root = document.documentElement;
-    const systemDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
-    const nextResolved: "light" | "dark" =
-      pref === "system" ? (systemDark ? "dark" : "light") : pref;
-
-    root.classList.toggle("dark", nextResolved === "dark");
-    setResolvedTheme(nextResolved);
-  }, []);
+  const theme = React.useSyncExternalStore(subscribeTheme, readTheme, serverTheme);
+  const systemDark = React.useSyncExternalStore(subscribeSystemTheme, readSystemDark, serverSystemDark);
+  const resolvedTheme: "light" | "dark" = theme === "system" ? (systemDark ? "dark" : "light") : theme;
 
   React.useEffect(() => {
-    const saved = window.localStorage.getItem("study_mgmt_theme") as ThemePreference | null;
-    const initial: ThemePreference =
-      saved === "light" || saved === "dark" || saved === "system" ? saved : "system";
-    setThemeState(initial);
-    applyTheme(initial);
+    document.documentElement.classList.toggle("dark", resolvedTheme === "dark");
+  }, [resolvedTheme]);
 
-    const media = window.matchMedia("(prefers-color-scheme: dark)");
-    const onChange = () => {
-      const current =
-        (window.localStorage.getItem("study_mgmt_theme") as ThemePreference | null) ??
-        "system";
-      if (current === "system") applyTheme("system");
-    };
-    media.addEventListener("change", onChange);
-    return () => media.removeEventListener("change", onChange);
-  }, [applyTheme]);
-
-  const setTheme = React.useCallback(
-    (next: ThemePreference) => {
-      setThemeState(next);
-      window.localStorage.setItem("study_mgmt_theme", next);
-      applyTheme(next);
-    },
-    [applyTheme]
-  );
+  const setTheme = React.useCallback((next: ThemePreference) => {
+    try {
+      window.localStorage.setItem(THEME_KEY, next);
+      memoryPreference = null;
+    } catch {
+      memoryPreference = next;
+    }
+    window.dispatchEvent(new Event(THEME_EVENT));
+  }, []);
 
   return (
     <ThemeContext.Provider value={{ theme, resolvedTheme, setTheme }}>

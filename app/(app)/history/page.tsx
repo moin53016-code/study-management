@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { useSearchParams } from "next/navigation";
 import { Check, Edit3, RotateCcw, X } from "lucide-react";
 import { useAppData } from "@/components/providers/AppDataProvider";
 import {
@@ -31,6 +32,20 @@ import type { AttendanceStatus, DatedClassOccurrence } from "@/lib/types/domain"
 const PAGE_SIZE = 25;
 
 export default function HistoryPage() {
+  return (
+    <React.Suspense fallback={<p className="text-sm text-slate-500">Loading history...</p>}>
+      <HistoryQuery />
+    </React.Suspense>
+  );
+}
+
+function HistoryQuery() {
+  const searchParams = useSearchParams();
+  const initialFilter = searchParams?.get("unmarked") === "1" ? "ended_unmarked" : "ALL";
+  return <HistoryContent key={initialFilter} initialFilter={initialFilter} />;
+}
+
+function HistoryContent({ initialFilter }: { initialFilter: string }) {
   const {
     profile,
     semesters,
@@ -47,7 +62,7 @@ export default function HistoryPage() {
   const [subjectFilter, setSubjectFilter] = React.useState("ALL");
   const [dateFrom, setDateFrom] = React.useState("");
   const [dateTo, setDateTo] = React.useState("");
-  const [stateFilter, setStateFilter] = React.useState("ALL");
+  const [stateFilter, setStateFilter] = React.useState(initialFilter);
   const [page, setPage] = React.useState(1);
 
   const [editTarget, setEditTarget] =
@@ -55,15 +70,6 @@ export default function HistoryPage() {
   const [editStatus, setEditStatus] = React.useState<AttendanceStatus>("present");
   const [editReason, setEditReason] = React.useState("");
   const [confirmArchived, setConfirmArchived] = React.useState(false);
-
-  React.useEffect(() => {
-    if (typeof window !== "undefined") {
-      const sp = new URLSearchParams(window.location.search);
-      if (sp.get("unmarked") === "1") {
-        setStateFilter("ended_unmarked");
-      }
-    }
-  }, []);
 
   const attMap = React.useMemo(
     () => new Map(attendanceRecords.map((r) => [r.occurrenceId, r.status])),

@@ -19,13 +19,17 @@ import { computeAttendanceSummary } from "@/features/attendance/calculations";
 
 export default function AttendancePage() {
   const { activeSemester, occurrences, attendanceRecords } = useAppData();
-  const [targetInput, setTargetInput] = React.useState<number>(75);
+  const semesterId = activeSemester?.id ?? null;
+  const defaultTarget = activeSemester?.targetPercent ?? 75;
+  const [targetSource, setTargetSource] = React.useState({ semesterId, defaultTarget });
+  const [targetInput, setTargetInput] = React.useState(defaultTarget);
 
-  React.useEffect(() => {
-    if (activeSemester) {
-      setTargetInput(activeSemester.targetPercent);
-    }
-  }, [activeSemester]);
+  // Reset only when the semester or its saved target actually changes.
+  // A background snapshot refresh must not overwrite the user's draft.
+  if (targetSource.semesterId !== semesterId || targetSource.defaultTarget !== defaultTarget) {
+    setTargetSource({ semesterId, defaultTarget });
+    setTargetInput(defaultTarget);
+  }
 
   const safeTarget = Math.min(100, Math.max(1, Math.round(targetInput || 75)));
 

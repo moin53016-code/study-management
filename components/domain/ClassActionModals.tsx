@@ -36,13 +36,18 @@ export function AddExtraClassDialog({
   const [error, setError] = React.useState<string | null>(null);
   const [busy, setBusy] = React.useState(false);
 
-  React.useEffect(() => {
+  const [previousDialog, setPreviousDialog] = React.useState({ open, defaultDate });
+
+  // Reset date and confirmation when the dialog opens or its default changes.
+  // Keep the other draft fields, as in the original dialog.
+  if (previousDialog.open !== open || previousDialog.defaultDate !== defaultDate) {
+    setPreviousDialog({ open, defaultDate });
     if (open) {
       setClassDate(defaultDate);
       setConfirmHolidayOverride(false);
       setError(null);
     }
-  }, [open, defaultDate]);
+  }
 
   if (!selectedSemester) return null;
 

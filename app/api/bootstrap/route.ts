@@ -2,7 +2,9 @@ import { NextRequest, NextResponse } from "next/server";
 import {
   handleApiError,
   requireAuthenticatedUser,
+  requireExpectedAccount,
 } from "@/lib/auth/require-user";
+import { privateHeaders } from "@/lib/auth/account-binding";
 import { getDb } from "@/lib/db/client";
 import {
   ensureProfile,
@@ -10,35 +12,48 @@ import {
   listSemesters,
 } from "@/lib/db/repositories";
 
+export const dynamic = "force-dynamic";
+
 export async function GET(req: NextRequest) {
   try {
     const auth = await requireAuthenticatedUser(req);
+
+    requireExpectedAccount(req, auth.userId);
+
     const db = getDb();
-    const provider = String(auth.user.app_metadata?.provider ?? "email");
-    const displayName = String(
-      auth.user.user_metadata?.full_name ??
-        auth.user.user_metadata?.name ??
-        ""
-    );
 
     const profile = await ensureProfile(db, {
       authUserId: auth.userId,
       email: auth.email,
-      displayName,
-      initialOnboardingStep: provider === "google" ? "profile" : "password",
+      displayName: auth.user.name,
+      initialOnboardingStep: "profile",
     });
 
-    const semesters = await listSemesters(db, auth.userId);
-    const requestedSemesterId = req.nextUrl.searchParams.get("semesterId");
+    const semesters = await listSemesters(
+      db,
+      auth.userId
+    );
+
+    const requestedSemesterId =
+      req.nextUrl.searchParams.get("semesterId");
+
     const targetSemester =
       (requestedSemesterId
-        ? semesters.find((s) => s.id === requestedSemesterId)
+        ? semesters.find(
+            (s) => s.id === requestedSemesterId
+          )
         : undefined) ??
-      semesters.find((s) => s.status === "active") ??
+      semesters.find(
+        (s) => s.status === "active"
+      ) ??
       null;
 
     const activeSemesterBundle = targetSemester
-      ? await getSemesterBundle(db, auth.userId, targetSemester.id)
+      ? await getSemesterBundle(
+          db,
+          auth.userId,
+          targetSemester.id
+        )
       : null;
 
     return NextResponse.json(
@@ -48,9 +63,7 @@ export async function GET(req: NextRequest) {
         activeSemesterBundle,
       },
       {
-        headers: {
-          "Cache-Control": "no-store, private",
-        },
+        headers: privateHeaders(auth.userId),
       }
     );
   } catch (err) {

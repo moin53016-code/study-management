@@ -3,9 +3,10 @@
 import * as React from "react";
 import Link from "next/link";
 import {
-  createSupabaseBrowserClient,
-  isSupabaseConfigured,
-} from "@/lib/auth/supabase-browser";
+  authClient,
+  normalizeEmail,
+  OTP_RESEND_SECONDS,
+} from "@/lib/auth/client";
 import { formatAuthErrorMessage } from "@/lib/auth/errors";
 import {
   Alert,
@@ -21,42 +22,72 @@ import {
 
 export default function ForgotPasswordPage() {
   const [email, setEmail] = React.useState("");
-  const [cooldown, setCooldown] = React.useState(0);
-  const [submitting, setSubmitting] = React.useState(false);
-  const [error, setError] = React.useState<string | null>(null);
+  const [cooldown, setCooldown] =
+    React.useState(0);
+  const [submitting, setSubmitting] =
+    React.useState(false);
+  const [error, setError] =
+    React.useState<string | null>(null);
   const [sent, setSent] = React.useState(false);
+
+  const requestInProgress = React.useRef(false);
 
   React.useEffect(() => {
     if (cooldown <= 0) return;
-    const t = setTimeout(() => setCooldown((c) => c - 1), 1000);
-    return () => clearTimeout(t);
+
+    const timer = setTimeout(() => {
+      setCooldown((current) =>
+        Math.max(0, current - 1)
+      );
+    }, 1000);
+
+    return () => clearTimeout(timer);
   }, [cooldown]);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    setError(null);
-    if (!isSupabaseConfigured()) {
-      setError("Supabase Auth is not configured in .env.local.");
+
+    if (
+      requestInProgress.current ||
+      cooldown > 0
+    ) {
       return;
     }
+
+    setError(null);
+    setSent(false);
+
+    requestInProgress.current = true;
     setSubmitting(true);
+
     try {
-      const supabase = createSupabaseBrowserClient();
-      const { error: resetErr } = await supabase.auth.resetPasswordForEmail(
-        email.trim(),
-        {
-          redirectTo: `${window.location.origin}/reset-password`,
+      const { error: resetError } =
+        await authClient.requestPasswordReset({
+          email: normalizeEmail(email),
+          redirectTo:
+            `${window.location.origin}/reset-password`,
+        });
+
+      if (resetError) {
+        const code = String(
+          resetError.code ?? ""
+        ).toUpperCase();
+
+        // Do not disclose whether an account exists.
+        if (
+          code !== "USER_NOT_FOUND" &&
+          code !== "EMAIL_NOT_FOUND"
+        ) {
+          throw resetError;
         }
-      );
-      if (resetErr) {
-        setError(formatAuthErrorMessage(resetErr));
-        return;
       }
+
       setSent(true);
-      setCooldown(60);
+      setCooldown(OTP_RESEND_SECONDS);
     } catch (err) {
       setError(formatAuthErrorMessage(err));
     } finally {
+      requestInProgress.current = false;
       setSubmitting(false);
     }
   }
@@ -66,44 +97,72 @@ export default function ForgotPasswordPage() {
       <div className="w-full max-w-md">
         <Card>
           <CardHeader>
-            <CardTitle>Reset your password</CardTitle>
+            <CardTitle>
+              Reset your password
+            </CardTitle>
+
             <CardDescription>
-              Enter your account email and we will send password reset
-              instructions.
+              Enter your account email to
+              request password reset instructions.
             </CardDescription>
           </CardHeader>
+
           <CardContent className="space-y-4">
-            {error && <Alert variant="error">{error}</Alert>}
-            {sent && (
-              <Alert variant="success">
-                Check <strong>{email}</strong> for your password reset link.
+            {error && (
+              <Alert variant="error">
+                {error}
               </Alert>
             )}
-            <form onSubmit={handleSubmit} className="space-y-3.5">
+
+            {sent && (
+              <Alert variant="success">
+                If an account exists with this
+                email address, you will receive
+                a password reset link. Check
+                your inbox and spam folder.
+              </Alert>
+            )}
+
+            <form
+              onSubmit={handleSubmit}
+              className="space-y-3.5"
+            >
               <div>
-                <FieldLabel htmlFor="reset-email">Email address</FieldLabel>
+                <FieldLabel htmlFor="reset-email">
+                  Email address
+                </FieldLabel>
+
                 <Input
                   id="reset-email"
                   type="email"
+                  autoComplete="email"
                   required
+                  disabled={submitting}
                   value={email}
-                  onChange={(e) => setEmail(e.target.value)}
+                  onChange={(e) => {
+                    setEmail(e.target.value);
+                    setSent(false);
+                  }}
                   placeholder="student@college.edu"
                 />
               </div>
+
               <Button
                 type="submit"
                 className="w-full"
-                disabled={submitting || cooldown > 0}
+                disabled={
+                  submitting || cooldown > 0
+                }
               >
-                {cooldown > 0
-                  ? `Wait ${cooldown}s to resend`
-                  : submitting
+                {submitting
                   ? "Sending..."
-                  : "Send reset link"}
+                  : cooldown > 0
+                    ? `Wait ${cooldown}s to resend`
+                    : "Send reset link"}
               </Button>
             </form>
-            <p className="text-center text-sm text-slate-500">
+
+            <p className="text-center text-sm text-slate-500 dark:text-slate-400">
               <Link
                 href="/login"
                 className="font-medium text-indigo-600 hover:underline dark:text-indigo-400"

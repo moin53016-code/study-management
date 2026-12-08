@@ -4,9 +4,12 @@ import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
-  createSupabaseBrowserClient,
-  isSupabaseConfigured,
-} from "@/lib/auth/supabase-browser";
+  authClient,
+  normalizeEmail,
+  rememberVerificationEmail,
+  MIN_PASSWORD_LENGTH,
+  MAX_PASSWORD_LENGTH,
+} from "@/lib/auth/client";
 import { formatAuthErrorMessage } from "@/lib/auth/errors";
 import {
   Alert,
@@ -19,99 +22,81 @@ import {
   FieldLabel,
   Input,
 } from "@/components/ui/primitives";
-import { useAppData } from "@/components/providers/AppDataProvider";
 
 export default function SignupPage() {
   const router = useRouter();
-  const { syncNow } = useAppData();
-  const [step, setStep] = React.useState<"email" | "otp">("email");
+
+  const [name, setName] = React.useState("");
   const [email, setEmail] = React.useState("");
-  const [otp, setOtp] = React.useState("");
-  const [cooldown, setCooldown] = React.useState(0);
-  const [submitting, setSubmitting] = React.useState(false);
-  const [error, setError] = React.useState<string | null>(null);
-  const [info, setInfo] = React.useState<string | null>(null);
-  const configured = isSupabaseConfigured();
+  const [password, setPassword] = React.useState("");
+  const [confirmPassword, setConfirmPassword] =
+    React.useState("");
+  const [submitting, setSubmitting] =
+    React.useState(false);
+  const [error, setError] =
+    React.useState<string | null>(null);
 
-  React.useEffect(() => {
-    if (cooldown <= 0) return;
-    const t = setTimeout(() => setCooldown((c) => c - 1), 1000);
-    return () => clearTimeout(t);
-  }, [cooldown]);
+  const requestInProgress = React.useRef(false);
 
-  async function sendOtp(e?: React.FormEvent) {
-    if (e) e.preventDefault();
-    setError(null);
-    setInfo(null);
-    if (!configured) {
-      setError("Supabase Auth is not configured in .env.local.");
-      return;
-    }
-    if (cooldown > 0) return;
-    setSubmitting(true);
-    try {
-      const supabase = createSupabaseBrowserClient();
-      const { error: otpErr } = await supabase.auth.signInWithOtp({
-        email: email.trim(),
-        options: {
-          shouldCreateUser: true,
-        },
-      });
-      if (otpErr) {
-        setError(formatAuthErrorMessage(otpErr));
-        return;
-      }
-      setStep("otp");
-      setCooldown(60);
-      setInfo(
-        `We sent a 6-digit verification code to ${email.trim()}. Check your inbox or spam folder.`
-      );
-    } catch (err) {
-      setError(formatAuthErrorMessage(err));
-    } finally {
-      setSubmitting(false);
-    }
-  }
-
-  async function verifyOtp(e: React.FormEvent) {
+  async function handleSignup(e: React.FormEvent) {
     e.preventDefault();
+
+    if (requestInProgress.current) return;
+
     setError(null);
+
+    if (!name.trim()) {
+      setError("Enter your full name.");
+      return;
+    }
+
+    if (
+      password.length < MIN_PASSWORD_LENGTH ||
+      password.length > MAX_PASSWORD_LENGTH
+    ) {
+      setError(
+        "Password must contain between 8 and 128 characters."
+      );
+      return;
+    }
+
+    if (password !== confirmPassword) {
+      setError("Passwords do not match.");
+      return;
+    }
+
+    requestInProgress.current = true;
     setSubmitting(true);
+
     try {
-      const supabase = createSupabaseBrowserClient();
-      const { data, error: verifyErr } = await supabase.auth.verifyOtp({
-        email: email.trim(),
-        token: otp.trim(),
-        type: "email",
-      });
-      if (verifyErr || !data.session) {
-        setError(formatAuthErrorMessage(verifyErr ?? "Invalid verification code."));
+      const normalizedEmail =
+        normalizeEmail(email);
+
+      const { error: signupError } =
+        await authClient.signUp.email({
+          name: name.trim(),
+          email: normalizedEmail,
+          password,
+        });
+
+      if (signupError) {
+        setError(
+          formatAuthErrorMessage(signupError)
+        );
         return;
       }
-      await syncNow();
-      router.replace("/onboarding");
+
+      rememberVerificationEmail(normalizedEmail);
+
+      setPassword("");
+      setConfirmPassword("");
+
+      router.push("/verify-email");
     } catch (err) {
       setError(formatAuthErrorMessage(err));
     } finally {
+      requestInProgress.current = false;
       setSubmitting(false);
-    }
-  }
-
-  async function handleGoogleSignup() {
-    setError(null);
-    if (!configured) {
-      setError("Supabase Auth is not configured in .env.local.");
-      return;
-    }
-    const supabase = createSupabaseBrowserClient();
-    const { error: oauthErr } = await supabase.auth.signInWithOAuth({
-      provider: "google",
-      options: {
-        redirectTo: `${window.location.origin}/auth/callback`,
-      },
-    });
-    if (oauthErr) {
-      setError(formatAuthErrorMessage(oauthErr));
     }
   }
 
@@ -122,112 +107,129 @@ export default function SignupPage() {
           <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-xl bg-indigo-600 text-white font-bold text-base">
             SM
           </div>
+
           <h1 className="text-2xl font-semibold tracking-tight">
             Create your account
           </h1>
+
           <p className="text-sm text-slate-500 dark:text-slate-400">
-            Verify your email with a one-time code or continue with Google
+            Manage your attendance, timetable,
+            and semester history.
           </p>
         </div>
 
         <Card>
           <CardHeader>
-            <CardTitle>
-              {step === "email" ? "Get started" : "Enter verification code"}
-            </CardTitle>
+            <CardTitle>Get started</CardTitle>
+
             <CardDescription>
-              {step === "email"
-                ? "Step 1: Verify your email address before setting a password."
-                : "Enter the 6-digit OTP sent to your email."}
+              Create your account and verify
+              your email with a one-time code.
             </CardDescription>
           </CardHeader>
+
           <CardContent className="space-y-4">
-            {error && <Alert variant="error">{error}</Alert>}
-            {info && <Alert variant="info">{info}</Alert>}
-
-            {step === "email" ? (
-              <>
-                <Button
-                  variant="outline"
-                  className="w-full"
-                  onClick={handleGoogleSignup}
-                  disabled={submitting}
-                >
-                  Continue with Google
-                </Button>
-
-                <div className="relative flex items-center py-1">
-                  <div className="flex-grow border-t border-slate-200 dark:border-slate-800" />
-                  <span className="mx-3 text-xs uppercase tracking-wider text-slate-400">
-                    or email signup
-                  </span>
-                  <div className="flex-grow border-t border-slate-200 dark:border-slate-800" />
-                </div>
-
-                <form onSubmit={sendOtp} className="space-y-3.5">
-                  <div>
-                    <FieldLabel htmlFor="signup-email">Email address</FieldLabel>
-                    <Input
-                      id="signup-email"
-                      type="email"
-                      required
-                      autoComplete="email"
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      placeholder="student@college.edu"
-                    />
-                  </div>
-                  <Button type="submit" className="w-full" disabled={submitting}>
-                    {submitting ? "Sending code..." : "Send verification code"}
-                  </Button>
-                </form>
-              </>
-            ) : (
-              <form onSubmit={verifyOtp} className="space-y-3.5">
-                <div>
-                  <FieldLabel htmlFor="signup-otp">
-                    6-digit verification code
-                  </FieldLabel>
-                  <Input
-                    id="signup-otp"
-                    type="text"
-                    inputMode="numeric"
-                    autoComplete="one-time-code"
-                    required
-                    maxLength={8}
-                    value={otp}
-                    onChange={(e) => setOtp(e.target.value)}
-                    placeholder="123456"
-                    className="tracking-widest text-center text-base font-semibold"
-                  />
-                </div>
-                <Button type="submit" className="w-full" disabled={submitting}>
-                  {submitting ? "Verifying..." : "Verify & Continue"}
-                </Button>
-                <div className="flex items-center justify-between text-xs pt-1">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setStep("email");
-                      setOtp("");
-                    }}
-                    className="text-slate-500 hover:underline"
-                  >
-                    Change email
-                  </button>
-                  <button
-                    type="button"
-                    disabled={cooldown > 0 || submitting}
-                    onClick={() => void sendOtp()}
-                    className="font-medium text-indigo-600 hover:underline disabled:text-slate-400 disabled:no-underline dark:text-indigo-400"
-                  >
-                    {cooldown > 0
-                      ? `Resend code in ${cooldown}s`
-                      : "Resend code"}
-                  </button>
-                </div>
-              </form>
+            {error && (
+              <Alert variant="error">
+                {error}
+              </Alert>
             )}
+
+            <form
+              onSubmit={handleSignup}
+              className="space-y-3.5"
+            >
+              <div>
+                <FieldLabel htmlFor="signup-name">
+                  Full name
+                </FieldLabel>
+
+                <Input
+                  id="signup-name"
+                  autoComplete="name"
+                  required
+                  maxLength={100}
+                  value={name}
+                  onChange={(e) =>
+                    setName(e.target.value)
+                  }
+                  placeholder="Your full name"
+                />
+              </div>
+
+              <div>
+                <FieldLabel htmlFor="signup-email">
+                  Email address
+                </FieldLabel>
+
+                <Input
+                  id="signup-email"
+                  type="email"
+                  required
+                  autoComplete="email"
+                  value={email}
+                  onChange={(e) =>
+                    setEmail(e.target.value)
+                  }
+                  placeholder="student@college.edu"
+                />
+              </div>
+
+              <div>
+                <FieldLabel htmlFor="signup-password">
+                  Password
+                </FieldLabel>
+
+                <Input
+                  id="signup-password"
+                  type="password"
+                  autoComplete="new-password"
+                  required
+                  minLength={MIN_PASSWORD_LENGTH}
+                  maxLength={MAX_PASSWORD_LENGTH}
+                  value={password}
+                  onChange={(e) =>
+                    setPassword(e.target.value)
+                  }
+                  placeholder="At least 8 characters"
+                />
+              </div>
+
+              <div>
+                <FieldLabel htmlFor="signup-confirm">
+                  Confirm password
+                </FieldLabel>
+
+                <Input
+                  id="signup-confirm"
+                  type="password"
+                  autoComplete="new-password"
+                  required
+                  minLength={MIN_PASSWORD_LENGTH}
+                  maxLength={MAX_PASSWORD_LENGTH}
+                  value={confirmPassword}
+                  onChange={(e) =>
+                    setConfirmPassword(e.target.value)
+                  }
+                  placeholder="Re-enter your password"
+                />
+              </div>
+
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Use a strong, unique password
+                of at least 8 characters.
+              </p>
+
+              <Button
+                type="submit"
+                className="w-full"
+                disabled={submitting}
+              >
+                {submitting
+                  ? "Creating account..."
+                  : "Create account"}
+              </Button>
+            </form>
 
             <p className="text-center text-sm text-slate-500 dark:text-slate-400">
               Already have an account?{" "}
@@ -236,6 +238,16 @@ export default function SignupPage() {
                 className="font-medium text-indigo-600 hover:underline dark:text-indigo-400"
               >
                 Sign in
+              </Link>
+            </p>
+
+            <p className="text-center text-sm text-slate-500 dark:text-slate-400">
+              Need to verify an existing account?{" "}
+              <Link
+                href="/verify-email"
+                className="font-medium text-indigo-600 hover:underline dark:text-indigo-400"
+              >
+                Verify email
               </Link>
             </p>
           </CardContent>

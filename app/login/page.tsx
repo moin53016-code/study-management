@@ -4,9 +4,13 @@ import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
-  createSupabaseBrowserClient,
-  isSupabaseConfigured,
-} from "@/lib/auth/supabase-browser";
+  authClient,
+  AUTH_PREVIEW_ONLY,
+  normalizeEmail,
+  rememberVerificationEmail,
+  isEmailVerificationError,
+  getVerifiedNeonUser,
+} from "@/lib/auth/client";
 import { formatAuthErrorMessage } from "@/lib/auth/errors";
 import {
   Alert,
@@ -19,66 +23,146 @@ import {
   FieldLabel,
   Input,
 } from "@/components/ui/primitives";
-import { useAppData } from "@/components/providers/AppDataProvider";
 
 export default function LoginPage() {
   const router = useRouter();
-  const { userId, loading: appLoading } = useAppData();
+
   const [email, setEmail] = React.useState("");
   const [password, setPassword] = React.useState("");
-  const [submitting, setSubmitting] = React.useState(false);
-  const [error, setError] = React.useState<string | null>(null);
-  const configured = isSupabaseConfigured();
+  const [submitting, setSubmitting] =
+    React.useState(false);
+  const [checking, setChecking] =
+    React.useState(true);
+  const [error, setError] =
+    React.useState<string | null>(null);
+  const [verifiedEmail, setVerifiedEmail] =
+    React.useState<string | null>(null);
+
+  const requestInProgress = React.useRef(false);
 
   React.useEffect(() => {
-    if (!appLoading && userId) {
-      router.replace("/today");
-    }
-  }, [appLoading, userId, router]);
+    let cancelled = false;
 
-  async function handlePasswordLogin(e: React.FormEvent) {
-    e.preventDefault();
-    setError(null);
-    if (!configured) {
-      setError(
-        "Supabase Auth is not configured. Add NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY to .env.local."
-      );
-      return;
+    async function checkSession() {
+      try {
+        const user = await getVerifiedNeonUser();
+
+        if (cancelled) return;
+
+        if (user) {
+          if (AUTH_PREVIEW_ONLY) {
+            setVerifiedEmail(user.email);
+          } else {
+            router.replace("/today");
+          }
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setError(formatAuthErrorMessage(err));
+        }
+      } finally {
+        if (!cancelled) {
+          setChecking(false);
+        }
+      }
     }
+
+    void checkSession();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [router]);
+
+  async function handlePasswordLogin(
+    e: React.FormEvent
+  ) {
+    e.preventDefault();
+
+    if (requestInProgress.current) return;
+
+    setError(null);
+
+    requestInProgress.current = true;
     setSubmitting(true);
+
+    const normalizedEmail = normalizeEmail(email);
+
     try {
-      const supabase = createSupabaseBrowserClient();
-      const { error: authErr } = await supabase.auth.signInWithPassword({
-        email: email.trim(),
-        password,
-      });
-      if (authErr) {
-        setError(formatAuthErrorMessage(authErr));
+      const { error: authError } =
+        await authClient.signIn.email({
+          email: normalizedEmail,
+          password,
+          rememberMe: true,
+        });
+
+      if (authError) {
+        if (isEmailVerificationError(authError)) {
+          rememberVerificationEmail(
+            normalizedEmail
+          );
+
+          setPassword("");
+          router.push("/verify-email");
+          return;
+        }
+
+        setError(
+          formatAuthErrorMessage(authError)
+        );
         return;
       }
-      router.replace("/today");
+
+      const user = await getVerifiedNeonUser();
+
+      if (
+        !user ||
+        normalizeEmail(user.email) !== normalizedEmail
+      ) {
+        setError(
+          "Unable to confirm your verified session. Please verify your email and try again."
+        );
+        return;
+      }
+
+      setPassword("");
+
+      if (AUTH_PREVIEW_ONLY) {
+        setVerifiedEmail(user.email);
+      } else {
+        router.replace("/today");
+        router.refresh();
+      }
     } catch (err) {
       setError(formatAuthErrorMessage(err));
     } finally {
+      requestInProgress.current = false;
       setSubmitting(false);
     }
   }
 
-  async function handleGoogleLogin() {
+  async function handleSignOut() {
+    if (requestInProgress.current) return;
+
+    requestInProgress.current = true;
+    setSubmitting(true);
     setError(null);
-    if (!configured) {
-      setError("Supabase Auth is not configured in .env.local.");
-      return;
-    }
-    const supabase = createSupabaseBrowserClient();
-    const { error: oauthErr } = await supabase.auth.signInWithOAuth({
-      provider: "google",
-      options: {
-        redirectTo: `${window.location.origin}/auth/callback`,
-      },
-    });
-    if (oauthErr) {
-      setError(formatAuthErrorMessage(oauthErr));
+
+    try {
+      const { error: signOutError } =
+        await authClient.signOut();
+
+      if (signOutError) {
+        throw signOutError;
+      }
+
+      setVerifiedEmail(null);
+      setPassword("");
+    } catch (err) {
+      setError(formatAuthErrorMessage(err));
+    } finally {
+      requestInProgress.current = false;
+      setSubmitting(false);
     }
   }
 
@@ -89,104 +173,156 @@ export default function LoginPage() {
           <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-xl bg-indigo-600 text-white font-bold text-base">
             SM
           </div>
+
           <h1 className="text-2xl font-semibold tracking-tight">
             Study Management
           </h1>
+
           <p className="text-sm text-slate-500 dark:text-slate-400">
-            Sign in to view your timetable, attendance, and semester history
+            Sign in to view your timetable,
+            attendance, and semester history
           </p>
         </div>
 
         <Card>
           <CardHeader>
-            <CardTitle>Welcome back</CardTitle>
+            <CardTitle>
+              {verifiedEmail
+                ? "Authentication successful"
+                : "Welcome back"}
+            </CardTitle>
+
             <CardDescription>
-              Use your email and password or continue with Google.
+              {verifiedEmail
+                ? "Your Neon Auth session is available."
+                : "Use your email and password to sign in."}
             </CardDescription>
           </CardHeader>
+
           <CardContent className="space-y-4">
-            {!configured && (
-              <Alert variant="warning" title="Auth Configuration Required">
-                Configure <code>NEXT_PUBLIC_SUPABASE_URL</code> and{" "}
-                <code>NEXT_PUBLIC_SUPABASE_ANON_KEY</code> in{" "}
-                <code>.env.local</code> to enable login.
+            {error && (
+              <Alert variant="error">
+                {error}
               </Alert>
             )}
 
-            {error && <Alert variant="error">{error}</Alert>}
+            {checking ? (
+              <p className="text-sm text-slate-500">
+                Checking your session...
+              </p>
+            ) : verifiedEmail ? (
+              <>
+                <Alert variant="success">
+                  Signed in as{" "}
+                  <strong>{verifiedEmail}</strong>.
+                </Alert>
 
-            <Button
-              variant="outline"
-              className="w-full"
-              onClick={handleGoogleLogin}
-              disabled={submitting}
-            >
-              Continue with Google
-            </Button>
+                {AUTH_PREVIEW_ONLY && (
+                  <Alert variant="info">
+                    Authentication testing is active.
+                    Dashboard access will be enabled
+                    after the application migration
+                    is complete.
+                  </Alert>
+                )}
 
-            <div className="relative flex items-center py-1">
-              <div className="flex-grow border-t border-slate-200 dark:border-slate-800" />
-              <span className="mx-3 text-xs uppercase tracking-wider text-slate-400">
-                or
-              </span>
-              <div className="flex-grow border-t border-slate-200 dark:border-slate-800" />
-            </div>
+                <Button
+                  type="button"
+                  className="w-full"
+                  onClick={handleSignOut}
+                  disabled={submitting}
+                >
+                  {submitting
+                    ? "Signing out..."
+                    : "Sign out"}
+                </Button>
+              </>
+            ) : (
+              <>
+                <form
+                  onSubmit={handlePasswordLogin}
+                  className="space-y-3.5"
+                >
+                  <div>
+                    <FieldLabel htmlFor="login-email">
+                      Email address
+                    </FieldLabel>
 
-            <form onSubmit={handlePasswordLogin} className="space-y-3.5">
-              <div>
-                <FieldLabel htmlFor="login-email">Email address</FieldLabel>
-                <Input
-                  id="login-email"
-                  type="email"
-                  autoComplete="email"
-                  required
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="student@college.edu"
-                />
-              </div>
+                    <Input
+                      id="login-email"
+                      type="email"
+                      autoComplete="email"
+                      required
+                      value={email}
+                      onChange={(e) =>
+                        setEmail(e.target.value)
+                      }
+                      placeholder="student@college.edu"
+                    />
+                  </div>
 
-              <div>
-                <div className="flex items-center justify-between mb-1.5">
-                  <FieldLabel htmlFor="login-password" className="mb-0">
-                    Password
-                  </FieldLabel>
-                  <Link
-                    href="/forgot-password"
-                    className="text-xs font-medium text-indigo-600 hover:underline dark:text-indigo-400"
+                  <div>
+                    <div className="flex items-center justify-between mb-1.5">
+                      <FieldLabel
+                        htmlFor="login-password"
+                        className="mb-0"
+                      >
+                        Password
+                      </FieldLabel>
+
+                      <Link
+                        href="/forgot-password"
+                        className="text-xs font-medium text-indigo-600 hover:underline dark:text-indigo-400"
+                      >
+                        Forgot password?
+                      </Link>
+                    </div>
+
+                    <Input
+                      id="login-password"
+                      type="password"
+                      autoComplete="current-password"
+                      required
+                      value={password}
+                      onChange={(e) =>
+                        setPassword(e.target.value)
+                      }
+                      placeholder="••••••••"
+                    />
+                  </div>
+
+                  <Button
+                    type="submit"
+                    className="w-full"
+                    disabled={submitting}
                   >
-                    Forgot password?
+                    {submitting
+                      ? "Signing in..."
+                      : "Sign in"}
+                  </Button>
+                </form>
+
+                <p className="text-center text-sm text-slate-500 dark:text-slate-400">
+                  Haven&apos;t verified your email?{" "}
+                  <Link
+                    href="/verify-email"
+                    className="font-medium text-indigo-600 hover:underline dark:text-indigo-400"
+                  >
+                    Verify email
                   </Link>
-                </div>
-                <Input
-                  id="login-password"
-                  type="password"
-                  autoComplete="current-password"
-                  required
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="••••••••"
-                />
-              </div>
+                </p>
 
-              <Button
-                type="submit"
-                className="w-full"
-                disabled={submitting}
-              >
-                {submitting ? "Signing in..." : "Sign in"}
-              </Button>
-            </form>
-
-            <p className="text-center text-sm text-slate-500 dark:text-slate-400">
-              New to Study Management?{" "}
-              <Link
-                href="/signup"
-                className="font-medium text-indigo-600 hover:underline dark:text-indigo-400"
-              >
-                Create an account
-              </Link>
-            </p>
+                <p className="text-center text-sm text-slate-500 dark:text-slate-400">
+                  New to Study Management?{" "}
+                  <Link
+                    href="/signup"
+                    className="font-medium text-indigo-600 hover:underline dark:text-indigo-400"
+                  >
+                    Create an account
+                  </Link>
+                </p>
+              </>
+            )}
           </CardContent>
         </Card>
       </div>

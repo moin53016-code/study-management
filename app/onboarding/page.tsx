@@ -1,10 +1,10 @@
 "use client";
 
 import * as React from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useAppData } from "@/components/providers/AppDataProvider";
-import { createSupabaseBrowserClient } from "@/lib/auth/supabase-browser";
-import { formatAuthErrorMessage } from "@/lib/auth/errors";
+import { AUTH_PREVIEW_ONLY } from "@/lib/auth/client";
 import { getTodayDateString } from "@/lib/dates/timezone";
 import {
   Alert,
@@ -39,46 +39,118 @@ const COLORS = [
   "#7c3aed",
 ];
 
+interface TimetableSlot {
+  subjectName: string;
+  dayOfWeek: number;
+  startTime: string;
+  endTime: string;
+  room: string;
+  classType: "theory" | "practical";
+  batchSection: string;
+  color: string;
+}
+
+function createSlot(index: number): TimetableSlot {
+  return {
+    subjectName: "",
+    dayOfWeek: 1,
+    startTime: index === 0 ? "09:00" : "10:00",
+    endTime: index === 0 ? "10:00" : "11:00",
+    room: "",
+    classType: "theory",
+    batchSection: "",
+    color: COLORS[index % COLORS.length],
+  };
+}
+
 export default function OnboardingPage() {
+  if (AUTH_PREVIEW_ONLY) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-slate-50 px-4 py-10 dark:bg-slate-950">
+        <div className="w-full max-w-md">
+          <Card>
+            <CardHeader>
+              <CardTitle>
+                Authentication migration
+              </CardTitle>
+
+              <CardDescription>
+                Academic onboarding will be
+                available after session integration
+                is complete.
+              </CardDescription>
+            </CardHeader>
+
+            <CardContent>
+              <Link
+                href="/login"
+                className="text-sm font-medium text-indigo-600 hover:underline dark:text-indigo-400"
+              >
+                Back to authentication testing
+              </Link>
+            </CardContent>
+          </Card>
+        </div>
+      </div>
+    );
+  }
+
+  return <AcademicOnboarding />;
+}
+
+function AcademicOnboarding() {
   const router = useRouter();
-  const { userId, loading, profile, activeSemester, syncNow, signOutSafely } =
-    useAppData();
-  const [error, setError] = React.useState<string | null>(null);
+
+  const {
+    userId,
+    loading,
+    profile,
+    activeSemester,
+    syncNow,
+    signOutSafely,
+  } = useAppData();
+
+  const [error, setError] =
+    React.useState<string | null>(null);
   const [busy, setBusy] = React.useState(false);
 
-  // Step 1: Password (email signup only)
-  const [password, setPassword] = React.useState("");
-  const [confirmPassword, setConfirmPassword] = React.useState("");
+  const requestInProgress = React.useRef(false);
 
-  // Step 2: Profile
-  const [displayName, setDisplayName] = React.useState("");
-  const [college, setCollege] = React.useState("");
-  const [course, setCourse] = React.useState("");
-  const [batchSection, setBatchSection] = React.useState("");
-  const [timezone, setTimezone] = React.useState("Asia/Kolkata");
+  // Step 1: Student profile
+  const [displayName, setDisplayName] =
+    React.useState("");
+  const [college, setCollege] =
+    React.useState("");
+  const [course, setCourse] =
+    React.useState("");
+  const [batchSection, setBatchSection] =
+    React.useState("");
+  const [timezone, setTimezone] =
+    React.useState("Asia/Kolkata");
 
-  // Step 3: Semester
-  const [semName, setSemName] = React.useState("Fall / Winter Semester");
-  const [semStartDate, setSemStartDate] = React.useState(() =>
-    getTodayDateString("UTC")
-  );
-  const [targetPercent, setTargetPercent] = React.useState(75);
-  const [weeklyOffDays, setWeeklyOffDays] = React.useState<number[]>([0]);
+  // Step 2: Semester
+  const [semName, setSemName] =
+    React.useState("Fall / Winter Semester");
 
-  // Step 4: Quick Timetable
-  const [effectiveFrom, setEffectiveFrom] = React.useState("");
-  const [slots, setSlots] = React.useState([
-    {
-      subjectName: "",
-      dayOfWeek: 1,
-      startTime: "09:00",
-      endTime: "10:00",
-      room: "",
-      classType: "theory" as "theory" | "practical",
-      batchSection: "",
-      color: COLORS[0],
-    },
-  ]);
+  const [semStartDate, setSemStartDate] =
+    React.useState(() =>
+      getTodayDateString("UTC")
+    );
+
+  const [targetPercent, setTargetPercent] =
+    React.useState(75);
+
+  const [weeklyOffDays, setWeeklyOffDays] =
+    React.useState<number[]>([0]);
+
+  // Step 3: Weekly timetable
+  const [effectiveFrom, setEffectiveFrom] =
+    React.useState("");
+
+  const [slots, setSlots] =
+    React.useState<TimetableSlot[]>([
+      createSlot(0),
+    ]);
 
   React.useEffect(() => {
     if (!loading && !userId) {
@@ -87,16 +159,41 @@ export default function OnboardingPage() {
   }, [loading, userId, router]);
 
   React.useEffect(() => {
-    const detectedTz = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
-    setTimezone(profile?.timezone && profile.timezone !== "UTC" ? profile.timezone : detectedTz);
-    setSemStartDate(getTodayDateString(detectedTz));
+    const detectedTimezone =
+      Intl.DateTimeFormat()
+        .resolvedOptions()
+        .timeZone || "UTC";
+
+    const selectedTimezone =
+      profile?.timezone &&
+      profile.timezone !== "UTC"
+        ? profile.timezone
+        : detectedTimezone;
+
+    setTimezone(selectedTimezone);
+
+    setSemStartDate(
+      getTodayDateString(selectedTimezone)
+    );
+
     if (profile) {
-      setDisplayName(profile.displayName || "");
+      setDisplayName(
+        profile.displayName || ""
+      );
       setCollege(profile.college || "");
       setCourse(profile.course || "");
-      setBatchSection(profile.batchSection || "");
-      setTargetPercent(profile.defaultTargetPercent || 75);
-      if (profile.onboardingStep === "completed") {
+
+      setBatchSection(
+        profile.batchSection || ""
+      );
+
+      setTargetPercent(
+        profile.defaultTargetPercent || 75
+      );
+
+      if (
+        profile.onboardingStep === "completed"
+      ) {
         router.replace("/today");
       }
     }
@@ -104,147 +201,202 @@ export default function OnboardingPage() {
 
   React.useEffect(() => {
     if (activeSemester) {
-      setEffectiveFrom(activeSemester.startDate);
+      setEffectiveFrom(
+        activeSemester.startDate
+      );
     }
   }, [activeSemester]);
 
-  const step = profile?.onboardingStep ?? "profile";
+  const savedStep =
+    profile?.onboardingStep ?? "profile";
 
-  async function submitPassword(e: React.FormEvent) {
-    e.preventDefault();
-    setError(null);
-    if (password.length < 8) {
-      setError("Password must be at least 8 characters.");
-      return;
-    }
-    if (password !== confirmPassword) {
-      setError("Passwords do not match.");
-      return;
-    }
+  // Legacy database compatibility.
+  // Neon email/password signup already creates
+  // the password before email verification.
+  const step =
+    savedStep === "password"
+      ? "profile"
+      : savedStep;
+
+  function updateSlot(
+    index: number,
+    changes: Partial<TimetableSlot>
+  ) {
+    setSlots((previous) =>
+      previous.map((slot, i) =>
+        i === index
+          ? { ...slot, ...changes }
+          : slot
+      )
+    );
+  }
+
+  async function runOperation(
+    action: () => Promise<void>
+  ) {
+    if (requestInProgress.current) return;
+
+    requestInProgress.current = true;
     setBusy(true);
+    setError(null);
+
     try {
-      const supabase = createSupabaseBrowserClient();
-      const { error: pwErr } = await supabase.auth.updateUser({ password });
-      if (pwErr) {
-        setError(formatAuthErrorMessage(pwErr));
-        return;
-      }
-      const res = await fetch("/api/profile", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ onboardingStep: "profile" }),
-      });
-      if (!res.ok) throw new Error("Failed to advance onboarding step");
-      await syncNow();
+      await action();
     } catch (err) {
-      setError(formatAuthErrorMessage(err));
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Unable to complete this step."
+      );
     } finally {
+      requestInProgress.current = false;
       setBusy(false);
     }
   }
 
-  async function submitProfile(e: React.FormEvent) {
+  async function apiRequest(
+    url: string,
+    method: string,
+    body: unknown,
+    fallbackError: string
+  ) {
+    const response = await fetch(url, {
+      method,
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(body),
+    });
+
+    const result =
+      await response.json().catch(() => null);
+
+    if (!response.ok) {
+      throw new Error(
+        result?.error || fallbackError
+      );
+    }
+
+    return result;
+  }
+
+  async function submitProfile(
+    e: React.FormEvent
+  ) {
     e.preventDefault();
-    setError(null);
-    setBusy(true);
-    try {
-      const res = await fetch("/api/profile", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          displayName,
-          college,
-          course,
-          batchSection: batchSection.trim() || null,
-          timezone,
+
+    await runOperation(async () => {
+      await apiRequest(
+        "/api/profile",
+        "PATCH",
+        {
+          displayName: displayName.trim(),
+          college: college.trim(),
+          course: course.trim(),
+          batchSection:
+            batchSection.trim() || null,
+          timezone: timezone.trim(),
           defaultTargetPercent: targetPercent,
-          onboardingStep: activeSemester ? "timetable" : "semester",
-        }),
-      });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || "Failed to save profile");
+          onboardingStep: activeSemester
+            ? "timetable"
+            : "semester",
+        },
+        "Failed to save profile."
+      );
+
       await syncNow();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to save profile");
-    } finally {
-      setBusy(false);
-    }
+    });
   }
 
-  async function submitSemester(e: React.FormEvent) {
+  async function submitSemester(
+    e: React.FormEvent
+  ) {
     e.preventDefault();
-    setError(null);
-    setBusy(true);
-    try {
-      const res = await fetch("/api/semesters", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          name: semName,
+
+    await runOperation(async () => {
+      await apiRequest(
+        "/api/semesters",
+        "POST",
+        {
+          name: semName.trim(),
           startDate: semStartDate,
-          timezone,
+          timezone: timezone.trim(),
           weeklyOffDays,
           targetPercent: Number(targetPercent),
-        }),
-      });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || "Failed to create semester");
+        },
+        "Failed to create semester."
+      );
+
       setEffectiveFrom(semStartDate);
+
       await syncNow();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to create semester");
-    } finally {
-      setBusy(false);
-    }
+    });
   }
 
-  async function submitTimetable(e: React.FormEvent) {
+  async function submitTimetable(
+    e: React.FormEvent
+  ) {
     e.preventDefault();
-    if (!activeSemester) return;
-    setError(null);
-    setBusy(true);
-    try {
-      const res = await fetch("/api/timetable", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          semesterId: activeSemester.id,
-          effectiveFrom: effectiveFrom || activeSemester.startDate,
-          slots: slots.map((s) => ({
-            ...s,
-            room: s.room.trim() || null,
-            batchSection: s.batchSection.trim() || null,
-          })),
-          confirmHistoricalReconciliation: true,
-        }),
-      });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || "Failed to save timetable");
-      await syncNow();
-      router.replace("/today");
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to save timetable");
-    } finally {
-      setBusy(false);
+
+    if (!activeSemester) {
+      setError("Create your semester first.");
+      return;
     }
+
+    await runOperation(async () => {
+      await apiRequest(
+        "/api/timetable",
+        "POST",
+        {
+          semesterId: activeSemester.id,
+          effectiveFrom:
+            effectiveFrom ||
+            activeSemester.startDate,
+
+          slots: slots.map((slot) => ({
+            ...slot,
+            subjectName:
+              slot.subjectName.trim(),
+            room:
+              slot.room.trim() || null,
+            batchSection:
+              slot.batchSection.trim() || null,
+          })),
+
+          confirmHistoricalReconciliation: true,
+        },
+        "Failed to save timetable."
+      );
+
+      await syncNow();
+
+      router.replace("/today");
+    });
   }
 
   async function skipTimetableForLater() {
-    setBusy(true);
-    try {
-      await fetch("/api/profile", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ onboardingStep: "completed" }),
-      });
+    await runOperation(async () => {
+      await apiRequest(
+        "/api/profile",
+        "PATCH",
+        {
+          onboardingStep: "completed",
+        },
+        "Failed to complete onboarding."
+      );
+
       await syncNow();
+
       router.replace("/today");
-    } finally {
-      setBusy(false);
-    }
+    });
   }
 
-  if (loading || !userId) {
+  if (
+    loading ||
+    !userId ||
+    !profile ||
+    step === "completed"
+  ) {
     return (
       <div className="min-h-screen flex items-center justify-center text-sm text-slate-500">
         Loading onboarding...
@@ -252,37 +404,60 @@ export default function OnboardingPage() {
     );
   }
 
-  const stepsOrder = ["password", "profile", "semester", "timetable"];
-  const stepIndex = Math.max(0, stepsOrder.indexOf(step));
+  const stepsOrder = [
+    "profile",
+    "semester",
+    "timetable",
+  ];
+
+  const stepIndex = Math.max(
+    0,
+    stepsOrder.indexOf(step)
+  );
+
+  const stepTitle =
+    step === "profile"
+      ? "Student profile"
+      : step === "semester"
+        ? "First semester"
+        : "Weekly timetable";
 
   return (
     <div className="min-h-screen bg-slate-50 px-4 py-8 dark:bg-slate-950">
       <div className="mx-auto max-w-2xl space-y-6">
         <div className="flex items-center justify-between">
           <div>
-            <h1 className="text-xl font-semibold">Set up Study Management</h1>
+            <h1 className="text-xl font-semibold">
+              Set up Study Management
+            </h1>
+
             <p className="text-sm text-slate-500 dark:text-slate-400">
-              Step {stepIndex + 1} of 4 —{" "}
-              {step === "password"
-                ? "Set password"
-                : step === "profile"
-                ? "Student profile"
-                : step === "semester"
-                ? "First semester"
-                : "Weekly timetable"}
+              Step {stepIndex + 1} of 3
+              {" — "}
+              {stepTitle}
             </p>
           </div>
-          <Button variant="ghost" size="sm" onClick={() => void signOutSafely()}>
+
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            disabled={busy}
+            onClick={() => void signOutSafely()}
+          >
             Sign out
           </Button>
         </div>
 
-        <div className="grid grid-cols-4 gap-2" aria-label="Onboarding progress">
-          {stepsOrder.map((s, idx) => (
+        <div
+          className="grid grid-cols-3 gap-2"
+          aria-label="Onboarding progress"
+        >
+          {stepsOrder.map((item, index) => (
             <div
-              key={s}
+              key={item}
               className={`h-1.5 rounded-full ${
-                idx <= stepIndex
+                index <= stepIndex
                   ? "bg-indigo-600 dark:bg-indigo-500"
                   : "bg-slate-200 dark:bg-slate-800"
               }`}
@@ -290,120 +465,124 @@ export default function OnboardingPage() {
           ))}
         </div>
 
-        {error && <Alert variant="error">{error}</Alert>}
-
-        {step === "password" && (
-          <Card>
-            <CardHeader>
-              <CardTitle>Create your password</CardTitle>
-              <CardDescription>
-                Your email is verified. Set a strong password so you can sign in
-                anytime.
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
-              <form onSubmit={submitPassword} className="space-y-4">
-                <div>
-                  <FieldLabel htmlFor="onb-pw">Password</FieldLabel>
-                  <Input
-                    id="onb-pw"
-                    type="password"
-                    required
-                    minLength={8}
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder="At least 8 characters"
-                  />
-                </div>
-                <div>
-                  <FieldLabel htmlFor="onb-pw2">Confirm password</FieldLabel>
-                  <Input
-                    id="onb-pw2"
-                    type="password"
-                    required
-                    minLength={8}
-                    value={confirmPassword}
-                    onChange={(e) => setConfirmPassword(e.target.value)}
-                  />
-                </div>
-                <Button type="submit" disabled={busy}>
-                  {busy ? "Saving..." : "Save Password & Continue"}
-                </Button>
-              </form>
-            </CardContent>
-          </Card>
+        {error && (
+          <Alert variant="error">
+            {error}
+          </Alert>
         )}
 
         {step === "profile" && (
           <Card>
             <CardHeader>
-              <CardTitle>Your student profile</CardTitle>
+              <CardTitle>
+                Your student profile
+              </CardTitle>
+
               <CardDescription>
-                Used on attendance reports and timezone-accurate class
-                reminders.
+                Used on attendance reports and
+                timezone-accurate class reminders.
               </CardDescription>
             </CardHeader>
+
             <CardContent>
-              <form onSubmit={submitProfile} className="space-y-4">
+              <form
+                onSubmit={submitProfile}
+                className="space-y-4"
+              >
                 <div className="grid gap-4 sm:grid-cols-2">
                   <div>
-                    <FieldLabel htmlFor="onb-name">Display name</FieldLabel>
+                    <FieldLabel htmlFor="onb-name">
+                      Display name
+                    </FieldLabel>
+
                     <Input
                       id="onb-name"
                       required
                       value={displayName}
-                      onChange={(e) => setDisplayName(e.target.value)}
-                      placeholder="Aarav Sharma"
+                      onChange={(e) =>
+                        setDisplayName(
+                          e.target.value
+                        )
+                      }
+                      placeholder="Your name"
                     />
                   </div>
+
                   <div>
                     <FieldLabel htmlFor="onb-batch">
                       Batch / Section (optional)
                     </FieldLabel>
+
                     <Input
                       id="onb-batch"
                       value={batchSection}
-                      onChange={(e) => setBatchSection(e.target.value)}
+                      onChange={(e) =>
+                        setBatchSection(
+                          e.target.value
+                        )
+                      }
                       placeholder="CSE-A / Batch 2"
                     />
                   </div>
                 </div>
+
                 <div className="grid gap-4 sm:grid-cols-2">
                   <div>
-                    <FieldLabel htmlFor="onb-college">College</FieldLabel>
+                    <FieldLabel htmlFor="onb-college">
+                      College
+                    </FieldLabel>
+
                     <Input
                       id="onb-college"
                       required
                       value={college}
-                      onChange={(e) => setCollege(e.target.value)}
-                      placeholder="National Institute of Technology"
+                      onChange={(e) =>
+                        setCollege(e.target.value)
+                      }
+                      placeholder="Your college"
                     />
                   </div>
+
                   <div>
-                    <FieldLabel htmlFor="onb-course">Course / Program</FieldLabel>
+                    <FieldLabel htmlFor="onb-course">
+                      Course / Program
+                    </FieldLabel>
+
                     <Input
                       id="onb-course"
                       required
                       value={course}
-                      onChange={(e) => setCourse(e.target.value)}
+                      onChange={(e) =>
+                        setCourse(e.target.value)
+                      }
                       placeholder="B.Tech Computer Science"
                     />
                   </div>
                 </div>
+
                 <div>
                   <FieldLabel htmlFor="onb-tz">
                     Institution / Semester Timezone
                   </FieldLabel>
+
                   <Input
                     id="onb-tz"
                     required
                     value={timezone}
-                    onChange={(e) => setTimezone(e.target.value)}
+                    onChange={(e) =>
+                      setTimezone(e.target.value)
+                    }
                     placeholder="Asia/Kolkata"
                   />
                 </div>
-                <Button type="submit" disabled={busy}>
-                  {busy ? "Saving..." : "Continue to Semester"}
+
+                <Button
+                  type="submit"
+                  disabled={busy}
+                >
+                  {busy
+                    ? "Saving..."
+                    : "Continue"}
                 </Button>
               </form>
             </CardContent>
@@ -413,35 +592,55 @@ export default function OnboardingPage() {
         {step === "semester" && (
           <Card>
             <CardHeader>
-              <CardTitle>Start your active semester</CardTitle>
+              <CardTitle>
+                Start your active semester
+              </CardTitle>
+
               <CardDescription>
-                Semesters stay active until you manually select End Semester.
-                You can choose a start date in the past to backfill attendance.
+                Semesters stay active until you
+                manually select End Semester.
+                You can choose a start date in the
+                past to backfill attendance.
               </CardDescription>
             </CardHeader>
+
             <CardContent>
-              <form onSubmit={submitSemester} className="space-y-4">
+              <form
+                onSubmit={submitSemester}
+                className="space-y-4"
+              >
                 <div className="grid gap-4 sm:grid-cols-2">
                   <div>
-                    <FieldLabel htmlFor="onb-sem-name">Semester name</FieldLabel>
+                    <FieldLabel htmlFor="onb-sem-name">
+                      Semester name
+                    </FieldLabel>
+
                     <Input
                       id="onb-sem-name"
                       required
                       value={semName}
-                      onChange={(e) => setSemName(e.target.value)}
+                      onChange={(e) =>
+                        setSemName(e.target.value)
+                      }
                       placeholder="Semester 5"
                     />
                   </div>
+
                   <div>
                     <FieldLabel htmlFor="onb-sem-start">
                       Semester start date
                     </FieldLabel>
+
                     <Input
                       id="onb-sem-start"
                       type="date"
                       required
                       value={semStartDate}
-                      onChange={(e) => setSemStartDate(e.target.value)}
+                      onChange={(e) =>
+                        setSemStartDate(
+                          e.target.value
+                        )
+                      }
                     />
                   </div>
                 </div>
@@ -451,6 +650,7 @@ export default function OnboardingPage() {
                     <FieldLabel htmlFor="onb-target">
                       Target attendance (%)
                     </FieldLabel>
+
                     <Input
                       id="onb-target"
                       type="number"
@@ -458,34 +658,60 @@ export default function OnboardingPage() {
                       max={100}
                       required
                       value={targetPercent}
-                      onChange={(e) => setTargetPercent(Number(e.target.value))}
+                      onChange={(e) =>
+                        setTargetPercent(
+                          Number(e.target.value)
+                        )
+                      }
                     />
                   </div>
+
                   <div>
-                    <FieldLabel htmlFor="onb-sem-tz">Timezone</FieldLabel>
+                    <FieldLabel htmlFor="onb-sem-tz">
+                      Timezone
+                    </FieldLabel>
+
                     <Input
                       id="onb-sem-tz"
                       required
                       value={timezone}
-                      onChange={(e) => setTimezone(e.target.value)}
+                      onChange={(e) =>
+                        setTimezone(e.target.value)
+                      }
                     />
                   </div>
                 </div>
 
                 <div>
-                  <FieldLabel>Weekly off days (default: Sunday)</FieldLabel>
+                  <FieldLabel>
+                    Weekly off days
+                    (default: Sunday)
+                  </FieldLabel>
+
                   <div className="flex flex-wrap gap-2">
-                    {DAYS.map((d) => {
-                      const active = weeklyOffDays.includes(d.value);
+                    {DAYS.map((day) => {
+                      const active =
+                        weeklyOffDays.includes(
+                          day.value
+                        );
+
                       return (
                         <button
-                          key={d.value}
+                          key={day.value}
                           type="button"
+                          aria-pressed={active}
                           onClick={() =>
-                            setWeeklyOffDays((prev) =>
-                              active
-                                ? prev.filter((x) => x !== d.value)
-                                : [...prev, d.value]
+                            setWeeklyOffDays(
+                              (previous) =>
+                                active
+                                  ? previous.filter(
+                                      (value) =>
+                                        value !== day.value
+                                    )
+                                  : [
+                                      ...previous,
+                                      day.value,
+                                    ]
                             )
                           }
                           className={`rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors ${
@@ -494,15 +720,20 @@ export default function OnboardingPage() {
                               : "border-slate-200 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300"
                           }`}
                         >
-                          {d.label}
+                          {day.label}
                         </button>
                       );
                     })}
                   </div>
                 </div>
 
-                <Button type="submit" disabled={busy}>
-                  {busy ? "Creating semester..." : "Create Semester & Continue"}
+                <Button
+                  type="submit"
+                  disabled={busy}
+                >
+                  {busy
+                    ? "Creating semester..."
+                    : "Create Semester & Continue"}
                 </Button>
               </form>
             </CardContent>
@@ -512,165 +743,212 @@ export default function OnboardingPage() {
         {step === "timetable" && (
           <Card>
             <CardHeader>
-              <CardTitle>Add your weekly timetable</CardTitle>
+              <CardTitle>
+                Add your weekly timetable
+              </CardTitle>
+
               <CardDescription>
-                Add a few classes now, or skip and set up your timetable later
-                from the dashboard.
+                Add a few classes now, or skip
+                and set up your timetable later.
               </CardDescription>
             </CardHeader>
+
             <CardContent>
-              <form onSubmit={submitTimetable} className="space-y-4">
+              <form
+                onSubmit={submitTimetable}
+                className="space-y-4"
+              >
                 <div>
                   <FieldLabel htmlFor="onb-eff">
-                    From which date does this timetable apply?
+                    From which date does this
+                    timetable apply?
                   </FieldLabel>
+
                   <Input
                     id="onb-eff"
                     type="date"
                     required
                     min={activeSemester?.startDate}
                     value={effectiveFrom}
-                    onChange={(e) => setEffectiveFrom(e.target.value)}
+                    onChange={(e) =>
+                      setEffectiveFrom(
+                        e.target.value
+                      )
+                    }
                   />
                 </div>
 
                 <div className="space-y-3">
-                  {slots.map((slot, idx) => (
+                  {slots.map((slot, index) => (
                     <div
-                      key={idx}
+                      key={index}
                       className="rounded-lg border border-slate-200 p-3 space-y-3 dark:border-slate-800"
                     >
                       <div className="grid gap-3 sm:grid-cols-3">
                         <div className="sm:col-span-2">
-                          <FieldLabel>Subject / class name</FieldLabel>
+                          <FieldLabel>
+                            Subject / class name
+                          </FieldLabel>
+
                           <Input
                             required
                             value={slot.subjectName}
                             onChange={(e) =>
-                              setSlots((prev) =>
-                                prev.map((s, i) =>
-                                  i === idx
-                                    ? { ...s, subjectName: e.target.value }
-                                    : s
-                                )
-                              )
+                              updateSlot(index, {
+                                subjectName:
+                                  e.target.value,
+                              })
                             }
                             placeholder="DBMS"
                           />
                         </div>
+
                         <div>
-                          <FieldLabel>Day of week</FieldLabel>
+                          <FieldLabel>
+                            Day of week
+                          </FieldLabel>
+
                           <SelectInput
                             value={slot.dayOfWeek}
                             onChange={(e) =>
-                              setSlots((prev) =>
-                                prev.map((s, i) =>
-                                  i === idx
-                                    ? {
-                                        ...s,
-                                        dayOfWeek: Number(e.target.value),
-                                      }
-                                    : s
-                                )
-                              )
+                              updateSlot(index, {
+                                dayOfWeek:
+                                  Number(
+                                    e.target.value
+                                  ),
+                              })
                             }
                           >
-                            {DAYS.map((d) => (
-                              <option key={d.value} value={d.value}>
-                                {d.label}
+                            {DAYS.map((day) => (
+                              <option
+                                key={day.value}
+                                value={day.value}
+                              >
+                                {day.label}
                               </option>
                             ))}
                           </SelectInput>
                         </div>
                       </div>
+
                       <div className="grid gap-3 sm:grid-cols-4">
                         <div>
-                          <FieldLabel>Start</FieldLabel>
+                          <FieldLabel>
+                            Start
+                          </FieldLabel>
+
                           <Input
                             type="time"
                             required
                             value={slot.startTime}
                             onChange={(e) =>
-                              setSlots((prev) =>
-                                prev.map((s, i) =>
-                                  i === idx
-                                    ? { ...s, startTime: e.target.value }
-                                    : s
-                                )
-                              )
+                              updateSlot(index, {
+                                startTime:
+                                  e.target.value,
+                              })
                             }
                           />
                         </div>
+
                         <div>
-                          <FieldLabel>End</FieldLabel>
+                          <FieldLabel>
+                            End
+                          </FieldLabel>
+
                           <Input
                             type="time"
                             required
                             value={slot.endTime}
                             onChange={(e) =>
-                              setSlots((prev) =>
-                                prev.map((s, i) =>
-                                  i === idx
-                                    ? { ...s, endTime: e.target.value }
-                                    : s
-                                )
-                              )
+                              updateSlot(index, {
+                                endTime:
+                                  e.target.value,
+                              })
                             }
                           />
                         </div>
+
                         <div>
-                          <FieldLabel>Room (optional)</FieldLabel>
+                          <FieldLabel>
+                            Room (optional)
+                          </FieldLabel>
+
                           <Input
                             value={slot.room}
                             onChange={(e) =>
-                              setSlots((prev) =>
-                                prev.map((s, i) =>
-                                  i === idx ? { ...s, room: e.target.value } : s
-                                )
-                              )
+                              updateSlot(index, {
+                                room:
+                                  e.target.value,
+                              })
                             }
                             placeholder="Room 204"
                           />
                         </div>
-                        <div className="flex items-end gap-2">
-                          <div className="flex-1">
-                            <FieldLabel>Type</FieldLabel>
-                            <SelectInput
-                              value={slot.classType}
-                              onChange={(e) =>
-                                setSlots((prev) =>
-                                  prev.map((s, i) =>
-                                    i === idx
-                                      ? {
-                                          ...s,
-                                          classType: e.target.value as
-                                            | "theory"
-                                            | "practical",
-                                        }
-                                      : s
-                                  )
-                                )
-                              }
-                            >
-                              <option value="theory">Theory</option>
-                              <option value="practical">Practical</option>
-                            </SelectInput>
-                          </div>
-                          {slots.length > 1 && (
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              aria-label="Remove slot"
-                              onClick={() =>
-                                setSlots((prev) =>
-                                  prev.filter((_, i) => i !== idx)
-                                )
-                              }
-                            >
-                              <Trash2 className="h-4 w-4 text-red-500" />
-                            </Button>
-                          )}
+
+                        <div>
+                          <FieldLabel>
+                            Type
+                          </FieldLabel>
+
+                          <SelectInput
+                            value={slot.classType}
+                            onChange={(e) =>
+                              updateSlot(index, {
+                                classType:
+                                  e.target.value as
+                                    | "theory"
+                                    | "practical",
+                              })
+                            }
+                          >
+                            <option value="theory">
+                              Theory
+                            </option>
+
+                            <option value="practical">
+                              Practical
+                            </option>
+                          </SelectInput>
                         </div>
+                      </div>
+
+                      <div className="flex items-end gap-3">
+                        <div className="flex-1">
+                          <FieldLabel>
+                            Batch / Section (optional)
+                          </FieldLabel>
+
+                          <Input
+                            value={slot.batchSection}
+                            onChange={(e) =>
+                              updateSlot(index, {
+                                batchSection:
+                                  e.target.value,
+                              })
+                            }
+                            placeholder="Batch A"
+                          />
+                        </div>
+
+                        {slots.length > 1 && (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            aria-label="Remove class"
+                            onClick={() =>
+                              setSlots(
+                                (previous) =>
+                                  previous.filter(
+                                    (_, i) =>
+                                      i !== index
+                                  )
+                              )
+                            }
+                          >
+                            <Trash2 className="h-4 w-4 text-red-500" />
+                          </Button>
+                        )}
                       </div>
                     </div>
                   ))}
@@ -678,21 +956,14 @@ export default function OnboardingPage() {
 
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <Button
+                    type="button"
                     variant="outline"
                     size="sm"
+                    disabled={busy}
                     onClick={() =>
-                      setSlots((prev) => [
-                        ...prev,
-                        {
-                          subjectName: "",
-                          dayOfWeek: 1,
-                          startTime: "10:00",
-                          endTime: "11:00",
-                          room: "",
-                          classType: "theory",
-                          batchSection: "",
-                          color: COLORS[prev.length % COLORS.length],
-                        },
+                      setSlots((previous) => [
+                        ...previous,
+                        createSlot(previous.length),
                       ])
                     }
                   >
@@ -702,14 +973,23 @@ export default function OnboardingPage() {
 
                   <div className="flex items-center gap-2">
                     <Button
+                      type="button"
                       variant="ghost"
-                      onClick={() => void skipTimetableForLater()}
                       disabled={busy}
+                      onClick={() =>
+                        void skipTimetableForLater()
+                      }
                     >
                       Set up later
                     </Button>
-                    <Button type="submit" disabled={busy}>
-                      {busy ? "Saving..." : "Save & Open Dashboard"}
+
+                    <Button
+                      type="submit"
+                      disabled={busy}
+                    >
+                      {busy
+                        ? "Saving..."
+                        : "Save & Open Dashboard"}
                     </Button>
                   </div>
                 </div>

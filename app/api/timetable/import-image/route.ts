@@ -1,53 +1,158 @@
-import { NextRequest, NextResponse } from "next/server";
+import {
+  NextRequest,
+  NextResponse,
+} from "next/server";
+
 import {
   handleApiError,
   requireAuthenticatedUser,
 } from "@/lib/auth/require-user";
-import { extractTimetableFromImage } from "@/lib/ocr/provider";
 
-const MAX_IMAGE_BYTES = 5 * 1024 * 1024; // 5MB
+import {
+  privateHeaders,
+} from "@/lib/auth/account-binding";
 
-export async function POST(req: NextRequest) {
+import {
+  extractTimetableFromImage,
+  OcrProviderError,
+} from "@/lib/ocr/provider";
+
+export const dynamic = "force-dynamic";
+export const runtime = "nodejs";
+export const maxDuration = 120;
+
+const MAX_IMAGE_BYTES =
+  5 * 1024 * 1024;
+
+const SUPPORTED_IMAGE_TYPES = new Set([
+  "image/png",
+  "image/jpeg",
+  "image/webp",
+]);
+
+export async function POST(
+  req: NextRequest
+) {
   try {
-    await requireAuthenticatedUser(req);
-    const formData = await req.formData();
+    const auth =
+      await requireAuthenticatedUser(req);
+
+    const headers =
+      privateHeaders(auth.userId);
+
+    const formData =
+      await req.formData();
+
     const file = formData.get("image");
+
     if (!(file instanceof File)) {
       return NextResponse.json(
-        { error: "Please attach a timetable image file." },
-        { status: 400 }
+        {
+          error:
+            "Please attach a timetable image.",
+          code: "OCR_IMAGE_REQUIRED",
+        },
+        {
+          status: 400,
+          headers,
+        }
       );
     }
 
-    if (!file.type.startsWith("image/")) {
+    if (
+      !SUPPORTED_IMAGE_TYPES.has(file.type)
+    ) {
       return NextResponse.json(
-        { error: "Only image files (PNG, JPEG, WEBP) are supported." },
-        { status: 400 }
+        {
+          error:
+            "Only PNG, JPEG and WEBP images are supported.",
+          code: "OCR_UNSUPPORTED_IMAGE",
+        },
+        {
+          status: 400,
+          headers,
+        }
+      );
+    }
+
+    if (file.size === 0) {
+      return NextResponse.json(
+        {
+          error:
+            "The selected image is empty.",
+          code: "OCR_EMPTY_IMAGE",
+        },
+        {
+          status: 400,
+          headers,
+        }
       );
     }
 
     if (file.size > MAX_IMAGE_BYTES) {
       return NextResponse.json(
-        { error: "Image must be 5 MB or smaller." },
-        { status: 400 }
+        {
+          error:
+            "Image must be 5 MB or smaller.",
+          code: "OCR_IMAGE_TOO_LARGE",
+        },
+        {
+          status: 400,
+          headers,
+        }
       );
     }
 
-    // Read in memory and discard after extraction — never persisted on server
-    const arrayBuffer = await file.arrayBuffer();
-    const base64Image = Buffer.from(arrayBuffer).toString("base64");
+    const arrayBuffer =
+      await file.arrayBuffer();
 
-    const result = await extractTimetableFromImage({
-      base64Image,
-      mimeType: file.type,
-    });
+    const base64Image =
+      Buffer.from(arrayBuffer).toString(
+        "base64"
+      );
+
+    const result =
+      await extractTimetableFromImage({
+        base64Image,
+        mimeType: file.type,
+      });
 
     if (!result.configured) {
-      return NextResponse.json(result, { status: 503 });
+      return NextResponse.json(
+        result,
+        {
+          status: 503,
+          headers,
+        }
+      );
     }
 
-    return NextResponse.json(result);
-  } catch (err) {
-    return handleApiError(err);
+    return NextResponse.json(
+      result,
+      {
+        status: 200,
+        headers,
+      }
+    );
+  } catch (error) {
+    if (error instanceof OcrProviderError) {
+      console.warn("[OCR] Import failed", {
+        code: error.code,
+        status: error.statusCode,
+      });
+
+      return NextResponse.json(
+        {
+          error: error.message,
+          code: error.code,
+        },
+        {
+          status: error.statusCode,
+          headers: privateHeaders(),
+        }
+      );
+    }
+
+    return handleApiError(error);
   }
 }

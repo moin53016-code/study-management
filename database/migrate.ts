@@ -1,61 +1,223 @@
 import fs from "node:fs";
 import path from "node:path";
-import { Pool } from "pg";
+import { Pool, type PoolClient } from "pg";
 
-async function runMigrations() {
-  const connectionString = process.env.DATABASE_URL;
+const MIGRATION_LOCK_ID = 735190421;
+
+function sanitizeError(error: unknown): string {
+  const message =
+    error instanceof Error ? error.message : String(error);
+
+  return message.replace(
+    /postgres(?:ql)?:\/\/[^\s"'<>]+/gi,
+    "[REDACTED_DATABASE_URL]"
+  );
+}
+
+async function runMigrations(): Promise<void> {
+  const connectionString = process.env.DATABASE_URL?.trim();
+
   if (!connectionString) {
-    console.error("ERROR: DATABASE_URL is not set.");
-    process.exit(1);
+    throw new Error(
+      "DATABASE_URL is not configured. Set it in .env.local."
+    );
+  }
+
+  const databaseUrl = new URL(connectionString);
+
+  if (
+    databaseUrl.protocol !== "postgresql:" &&
+    databaseUrl.protocol !== "postgres:"
+  ) {
+    throw new Error("Invalid PostgreSQL connection URL.");
+  }
+
+  const isLocalDatabase = [
+    "localhost",
+    "127.0.0.1",
+    "[::1]",
+  ].includes(databaseUrl.hostname);
+
+  const migrationsDir = path.resolve(
+    process.cwd(),
+    "database",
+    "migrations"
+  );
+
+  if (!fs.existsSync(migrationsDir)) {
+    throw new Error("Database migrations directory not found.");
+  }
+
+  const files = fs
+    .readdirSync(migrationsDir)
+    .filter((file) => file.endsWith(".sql"))
+    .sort();
+
+  if (files.length === 0) {
+    throw new Error("No SQL migration files found.");
   }
 
   const pool = new Pool({
     connectionString,
-    ssl: connectionString.includes("localhost")
+    max: 1,
+    connectionTimeoutMillis: 15000,
+    idleTimeoutMillis: 10000,
+    ssl: isLocalDatabase
       ? undefined
       : { rejectUnauthorized: true },
   });
 
+  let client: PoolClient | undefined;
+  let transactionStarted = false;
+
+  const appliedFiles: string[] = [];
+  const skippedFiles: string[] = [];
+
   try {
-    await pool.query(`
-      CREATE TABLE IF NOT EXISTS _migrations (
+    console.log("Connecting to application database...");
+
+    client = await pool.connect();
+
+    const databaseInfo = await client.query<{
+      database_name: string;
+      postgres_version: string;
+    }>(`
+      SELECT
+        current_database() AS database_name,
+        current_setting('server_version') AS postgres_version
+    `);
+
+    console.log(
+      `Connected to database: ${databaseInfo.rows[0].database_name}`
+    );
+
+    console.log(
+      `PostgreSQL version: ${databaseInfo.rows[0].postgres_version}`
+    );
+
+    // Safety check: application migrations should never
+    // run inside the separate Neon Auth database.
+    const authSchema = await client.query<{
+      exists: boolean;
+    }>(`
+      SELECT EXISTS (
+        SELECT 1
+        FROM information_schema.schemata
+        WHERE schema_name = 'neon_auth'
+      ) AS exists
+    `);
+
+    if (authSchema.rows[0]?.exists) {
+      throw new Error(
+        "Neon Auth schema detected. Refusing to apply application migrations. Verify DATABASE_URL points to study-data."
+      );
+    }
+
+    await client.query("BEGIN");
+    transactionStarted = true;
+
+    // All migrations and their tracking entries execute
+    // within the same database transaction.
+    await client.query(
+      "SELECT pg_advisory_xact_lock($1::bigint)",
+      [MIGRATION_LOCK_ID]
+    );
+
+    await client.query(
+      "SET LOCAL search_path TO public"
+    );
+
+    await client.query(`
+      CREATE TABLE IF NOT EXISTS public._migrations (
         filename TEXT PRIMARY KEY,
         applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       );
     `);
 
-    const migrationsDir = path.resolve(process.cwd(), "database/migrations");
-    const files = fs
-      .readdirSync(migrationsDir)
-      .filter((f) => f.endsWith(".sql"))
-      .sort();
-
     for (const file of files) {
-      const check = await pool.query(
-        "SELECT 1 FROM _migrations WHERE filename = $1",
+      const check = await client.query(
+        `
+          SELECT 1
+          FROM public._migrations
+          WHERE filename = $1
+        `,
         [file]
       );
-      if (check.rowCount && check.rowCount > 0) {
-        console.log(`Skipping already applied migration: ${file}`);
+
+      if ((check.rowCount ?? 0) > 0) {
+        skippedFiles.push(file);
+
+        console.log(
+          `Skipping already applied migration: ${file}`
+        );
+
         continue;
       }
 
-      const sql = fs.readFileSync(path.join(migrationsDir, file), "utf8");
+      const migrationPath = path.join(
+        migrationsDir,
+        file
+      );
+
+      const sql = fs
+        .readFileSync(migrationPath, "utf8")
+        .trim();
+
+      if (!sql) {
+        throw new Error(
+          `Migration file is empty: ${file}`
+        );
+      }
+
       console.log(`Applying migration: ${file}...`);
-      await pool.query("BEGIN");
-      await pool.query(sql);
-      await pool.query("INSERT INTO _migrations (filename) VALUES ($1)", [file]);
-      await pool.query("COMMIT");
-      console.log(`Applied ${file}`);
+
+      await client.query(sql);
+
+      await client.query(
+        `
+          INSERT INTO public._migrations (filename)
+          VALUES ($1)
+        `,
+        [file]
+      );
+
+      appliedFiles.push(file);
     }
-    console.log("All migrations applied successfully.");
+
+    await client.query("COMMIT");
+    transactionStarted = false;
+
+    for (const file of appliedFiles) {
+      console.log(`Applied successfully: ${file}`);
+    }
+
+    console.log("");
+    console.log("========================================");
+    console.log("Database migrations completed.");
+    console.log(`Applied: ${appliedFiles.length}`);
+    console.log(`Skipped: ${skippedFiles.length}`);
+    console.log("========================================");
   } catch (error) {
-    await pool.query("ROLLBACK").catch(() => undefined);
-    console.error("Migration failed:", error);
-    process.exit(1);
+    if (client && transactionStarted) {
+      try {
+        await client.query("ROLLBACK");
+        console.error("Migration transaction rolled back.");
+      } catch {
+        console.error("Unable to roll back transaction.");
+      }
+    }
+
+    throw error;
   } finally {
+    client?.release();
     await pool.end();
   }
 }
 
-runMigrations();
+runMigrations().catch((error: unknown) => {
+  console.error(
+    `Migration failed: ${sanitizeError(error)}`
+  );
+
+  process.exitCode = 1;
+});

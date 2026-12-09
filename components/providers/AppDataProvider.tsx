@@ -338,9 +338,9 @@ function ScopedAppDataProvider({ children, identity, loading, authError }: {
 
   const timetableVersions = React.useMemo(
     () =>
-      (offlineData?.timetableVersions ?? []).filter(
-        (v) => v.semesterId === targetSemId
-      ),
+      (offlineData?.timetableVersions ?? [])
+        .filter((v) => v.semesterId === targetSemId)
+        .sort((a, b) => b.effectiveFrom.localeCompare(a.effectiveFrom) || b.versionNumber - a.versionNumber),
     [offlineData?.timetableVersions, targetSemId]
   );
 

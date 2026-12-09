@@ -17,6 +17,10 @@ import {
 } from "lucide-react";
 
 import { useAppData } from "@/components/providers/AppDataProvider";
+import { getUserOfflineDb } from "@/lib/offline/db";
+import { ACCOUNT_HEADER, accountMatches } from "@/lib/auth/account-binding";
+import { TIMETABLE_CACHE_REVISION } from "@/features/sync/sync-engine";
+import type { TimetableVersion, WeeklyClassSlot } from "@/lib/types/domain";
 
 import {
   Alert,
@@ -144,6 +148,7 @@ function RejectedSlotsWarning({
 
 export default function TimetablePage() {
   const {
+    userId,
     profile,
     activeSemester,
     timetableVersions,
@@ -545,11 +550,32 @@ export default function TimetablePage() {
         return;
       }
 
-      // The server transaction has committed. Close the editor immediately;
-      // refreshing the local snapshot must not keep the save dialog blocked.
-      if (json.version?.id) {
-        setSelectedVersionId(json.version.id);
+      // Persist the acknowledged server version, not an optimistic guess.
+      // Do not touch attendance or queued offline mutations here.
+      const version = json.version as TimetableVersion | undefined;
+      const slots = json.slots as WeeklyClassSlot[] | undefined;
+      if (!userId || !accountMatches(res.headers.get(ACCOUNT_HEADER), userId) ||
+          !version?.id || version.userId !== userId || version.semesterId !== activeSemester.id ||
+          !Array.isArray(slots) || !slots.every(slot => slot.userId === userId &&
+            slot.semesterId === activeSemester.id && slot.timetableVersionId === version.id)) {
+        setEditorError("The server acknowledged the save, but the response could not be verified. Refresh before editing again.");
+        void syncNow({ fresh: true });
+        return;
       }
+      try {
+        const db = getUserOfflineDb(userId);
+        await db.transaction("rw", [db.timetableVersions, db.weeklySlots, db.meta], async () => {
+          await db.timetableVersions.put(version);
+          await db.weeklySlots.where("timetableVersionId").equals(version.id).delete();
+          if (slots.length) await db.weeklySlots.bulkPut(slots);
+          await db.meta.put({ key: TIMETABLE_CACHE_REVISION, value: crypto.randomUUID() });
+        });
+      } catch {
+        setEditorError("Timetable saved on the server, but local cache could not be refreshed. Reload before editing again.");
+        void syncNow({ fresh: true });
+        return;
+      }
+      setSelectedVersionId(version.id);
       setEditorOpen(false);
       setReconciliationPreview(null);
       setConfirmReconcile(false);

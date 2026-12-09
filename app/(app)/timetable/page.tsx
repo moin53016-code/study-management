@@ -45,6 +45,7 @@ import {
 import {
   formatReadableDate,
   formatTimeDisplay,
+  getTodayDateString,
 } from "@/lib/dates/timezone";
 
 import type { RejectedOcrSlot } from "@/lib/ocr/provider";
@@ -173,6 +174,8 @@ export default function TimetablePage() {
   // Timetable editor
 
   const [editorOpen, setEditorOpen] = React.useState(false);
+  const [editorDay, setEditorDay] = React.useState<number | null>(null);
+  const [dayPickerOpen, setDayPickerOpen] = React.useState(false);
   const [effectiveFrom, setEffectiveFrom] = React.useState("");
   const [versionLabel, setVersionLabel] = React.useState("");
 
@@ -318,7 +321,7 @@ export default function TimetablePage() {
     const date =
       versionSlots.length === 0
         ? activeSemester.startDate
-        : new Date().toISOString().slice(0, 10);
+        : getTodayDateString(activeSemester.timezone);
 
     return date < activeSemester.startDate
       ? activeSemester.startDate
@@ -383,9 +386,15 @@ export default function TimetablePage() {
     setConfirmedOcrReview(false);
   }
 
-  function openTimetableEditor() {
+  function openTimetableEditor(day?: number) {
     if (!activeSemester) return;
 
+    if (versionSlots.length > 0 && day === undefined) {
+      setDayPickerOpen(true);
+      return;
+    }
+    setDayPickerOpen(false);
+    setEditorDay(day ?? null);
     resetEditorReview();
     setEffectiveFrom(getDefaultEffectiveDate());
 
@@ -399,8 +408,8 @@ export default function TimetablePage() {
 
     // Retain hidden existing slots without exposing their
     // day as a selectable option in the editor.
-    if (!existing.some((slot) => isTeachingDay(slot.dayOfWeek))) {
-      existing.push(createEmptySlot(existing.length));
+    if (!existing.some((slot) => day === undefined ? isTeachingDay(slot.dayOfWeek) : slot.dayOfWeek === day)) {
+      existing.push({ ...createEmptySlot(existing.length), dayOfWeek: day ?? 1 });
     }
 
     setDraftSlots(existing);
@@ -442,7 +451,7 @@ export default function TimetablePage() {
   function addDraftSlot() {
     setDraftSlots((previous) => [
       ...previous,
-      createEmptySlot(previous.length),
+      { ...createEmptySlot(previous.length), dayOfWeek: editorDay ?? 1 },
     ]);
 
     resetSlotConfirmations();
@@ -535,7 +544,7 @@ export default function TimetablePage() {
         return;
       }
 
-      await syncNow();
+      await syncNow({ fresh: true });
 
       if (json.version?.id) {
         setSelectedVersionId(json.version.id);
@@ -748,11 +757,9 @@ export default function TimetablePage() {
 
     // Existing hidden slots are carried over.
     // They are not replaced by new OCR output.
-    const preserved = versionSlots
-      .filter((slot) => !isTeachingDay(slot.dayOfWeek))
-      .map(toDraftSlot);
+    setEditorDay(null);
 
-    setDraftSlots([...imported, ...preserved]);
+    setDraftSlots(imported);
 
     setEditorInvalidCount(invalidCount);
     setEditorRejectedSlots(rejectedSlots);
@@ -840,7 +847,7 @@ export default function TimetablePage() {
 
           <Button
             size="sm"
-            onClick={openTimetableEditor}
+            onClick={() => openTimetableEditor()}
           >
             <Plus className="h-4 w-4" />
 
@@ -1014,6 +1021,20 @@ export default function TimetablePage() {
         </>
       )}
 
+      <Dialog open={dayPickerOpen} onOpenChange={setDayPickerOpen}>
+        <DialogContent>
+          <DialogTitle>Update Timetable</DialogTitle>
+          <DialogDescription>Select the day you want to update.</DialogDescription>
+          <div className="mt-4 grid gap-2">
+            {DAYS.map(day => (
+              <Button key={day.value} variant="outline" className="justify-between" onClick={() => openTimetableEditor(day.value)}>
+                {day.label}<span className="text-xs text-slate-500">{getDaySlots(day.value).length} classes</span>
+              </Button>
+            ))}
+          </div>
+        </DialogContent>
+      </Dialog>
+
       {/* Manual and imported timetable editor */}
 
       <Dialog
@@ -1028,7 +1049,7 @@ export default function TimetablePage() {
           <DialogTitle>
             {versionSlots.length === 0
               ? "Create Weekly Timetable"
-              : "Update Weekly Timetable"}
+              : editorDay === null ? "Update Weekly Timetable" : `Edit ${DAYS.find(day => day.value === editorDay)?.label}`}
           </DialogTitle>
 
           <DialogDescription>
@@ -1134,7 +1155,7 @@ export default function TimetablePage() {
               {/* Editable Monday-Saturday slots only */}
 
               <div className="space-y-3 max-h-[42vh] overflow-y-auto pr-1">
-                {draftSlots.map((slot, index) => {
+                {draftSlots.map((slot, index) => ({slot, index})).filter(({slot}) => editorDay === null || slot.dayOfWeek === editorDay).sort((a,b) => a.slot.dayOfWeek - b.slot.dayOfWeek || a.slot.startTime.localeCompare(b.slot.startTime)).map(({slot, index}) => {
                   // Hidden existing records remain in state and
                   // in the save payload, but are not rendered.
                   if (!isTeachingDay(slot.dayOfWeek)) return null;
@@ -1175,6 +1196,7 @@ export default function TimetablePage() {
                           <FieldLabel>Day</FieldLabel>
 
                           <SelectInput
+                            disabled={editorDay !== null}
                             value={slot.dayOfWeek}
                             onChange={(event) =>
                               updateDraftSlot(index, {
@@ -1282,7 +1304,7 @@ export default function TimetablePage() {
                             className="h-9 w-11 cursor-pointer rounded border border-slate-200 bg-transparent"
                           />
 
-                          {visibleDraftCount > 1 && (
+                          {(editorDay !== null || visibleDraftCount > 1) && (
                             <Button
                               type="button"
                               variant="ghost"

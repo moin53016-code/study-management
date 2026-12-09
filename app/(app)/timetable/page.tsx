@@ -319,7 +319,7 @@ export default function TimetablePage() {
     if (!activeSemester) return "";
 
     const date =
-      versionSlots.length === 0
+      timetableVersions.length === 0
         ? activeSemester.startDate
         : getTodayDateString(activeSemester.timezone);
 
@@ -404,7 +404,7 @@ export default function TimetablePage() {
         : "Updated timetable"
     );
 
-    const existing = versionSlots.map(toDraftSlot);
+    const existing = versionSlots.filter(slot => day === undefined || slot.dayOfWeek === day).map(toDraftSlot);
 
     // Retain hidden existing slots without exposing their
     // day as a selectable option in the editor.
@@ -478,7 +478,7 @@ export default function TimetablePage() {
       return;
     }
 
-    if (visibleDraftCount === 0) {
+    if (editorDay === null && visibleDraftCount === 0) {
       setEditorError("Add at least one class before saving.");
       return;
     }
@@ -510,9 +510,10 @@ export default function TimetablePage() {
         body: JSON.stringify({
           semesterId: activeSemester.id,
           effectiveFrom,
+          dayOfWeek: editorDay ?? undefined,
           label: versionLabel.trim() || undefined,
 
-          // All existing hidden slots remain in this payload.
+          // A day-scoped update sends only that day's slots; the server preserves other days.
           slots: draftSlots.map((slot) => ({
             subjectName: slot.subjectName.trim(),
             dayOfWeek: slot.dayOfWeek,
@@ -755,8 +756,7 @@ export default function TimetablePage() {
       note: slot.note,
     }));
 
-    // Existing hidden slots are carried over.
-    // They are not replaced by new OCR output.
+    // Image import replaces the entire weekly template.
     setEditorDay(null);
 
     setDraftSlots(imported);

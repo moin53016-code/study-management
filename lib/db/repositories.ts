@@ -480,6 +480,7 @@ export async function saveTimetableVersion(
     effectiveFrom: string;
     label?: string;
     slots: SlotCandidate[];
+    dayOfWeek?: number;
     confirmHistoricalReconciliation?: boolean;
     now?: Date;
   }
@@ -518,6 +519,14 @@ export async function saveTimetableVersion(
       );
     }
 
+    const scopedDay = input.dayOfWeek ?? null;
+    if (scopedDay !== null && (!Number.isInteger(scopedDay) || scopedDay < 1 || scopedDay > 6 || input.slots.some(slot => slot.dayOfWeek !== scopedDay))) {
+      throw new DomainError("Invalid selected day or class slots.", 400);
+    }
+    const nextVersion = await tx.query(`SELECT MIN(effective_from) AS next_date FROM timetable_versions WHERE semester_id = $1 AND effective_from > $2`, [sem.id, input.effectiveFrom]);
+    const nextDate = nextVersion.rows[0]?.next_date ?? null;
+    const baseSlots = scopedDay === null ? [] : (await tx.query(`SELECT s.* FROM weekly_class_slots s WHERE s.timetable_version_id = (SELECT id FROM timetable_versions WHERE semester_id = $1 AND effective_from <= $2 ORDER BY effective_from DESC, version_number DESC LIMIT 1) AND s.day_of_week <> $3`, [sem.id, input.effectiveFrom, scopedDay])).rows.map(mapWeeklySlotRow);
+
     // Check if version already exists on exact effectiveFrom
     const existingVerRes = await tx.query(
       `SELECT * FROM timetable_versions WHERE semester_id = $1 AND effective_from = $2`,
@@ -539,17 +548,20 @@ export async function saveTimetableVersion(
          WHERE o.semester_id = $1
            AND o.user_id = $2
            AND o.class_date >= $3
+           AND ($4::int IS NULL OR EXTRACT(DOW FROM o.class_date)::int = $4)
+           AND ($5::date IS NULL OR o.class_date < $5::date)
            AND o.is_extra = FALSE
+           AND o.status = 'scheduled'
            AND o.deleted_at IS NULL
            AND NOT EXISTS (
              SELECT 1 FROM attendance_records ar
              WHERE ar.occurrence_id = o.id AND ar.status IN ('present', 'absent')
            )`,
-        [sem.id, userId, input.effectiveFrom]
+        [sem.id, userId, input.effectiveFrom, scopedDay, nextDate]
       );
       await tx.query(
-        `DELETE FROM weekly_class_slots WHERE timetable_version_id = $1`,
-        [verId]
+        `DELETE FROM weekly_class_slots WHERE timetable_version_id = $1 AND ($2::int IS NULL OR day_of_week = $2)`,
+        [verId, scopedDay]
       );
     } else {
       const countRes = await tx.query(
@@ -578,25 +590,31 @@ export async function saveTimetableVersion(
          WHERE o.semester_id = $1
            AND o.user_id = $2
            AND o.class_date >= $3
+           AND ($4::int IS NULL OR EXTRACT(DOW FROM o.class_date)::int = $4)
+           AND ($5::date IS NULL OR o.class_date < $5::date)
            AND o.is_extra = FALSE
+           AND o.status = 'scheduled'
            AND o.deleted_at IS NULL
            AND NOT EXISTS (
              SELECT 1 FROM attendance_records ar
              WHERE ar.occurrence_id = o.id AND ar.status IN ('present', 'absent')
            )`,
-        [sem.id, userId, input.effectiveFrom]
+        [sem.id, userId, input.effectiveFrom, scopedDay, nextDate]
       );
     }
 
-    const insertedSlots: WeeklyClassSlot[] = [];
-    for (const slot of input.slots) {
-      const subject = await upsertSubjectIdentity(
-        tx,
-        userId,
-        sem.id,
-        slot.subjectName,
-        slot.color
-      );
+    const insertedSlots: WeeklyClassSlot[] = existingVerRes.rows[0] && scopedDay !== null ? [...baseSlots] : [];
+    const slotsToInsert: SlotCandidate[] = !existingVerRes.rows[0] && scopedDay !== null
+      ? [...baseSlots.map(slot => ({ subjectName: slot.subjectNameSnapshot, dayOfWeek: slot.dayOfWeek, startTime: slot.startTime, endTime: slot.endTime, room: slot.room, classType: slot.classType, batchSection: slot.batchSection, color: slot.color })), ...input.slots]
+      : input.slots;
+    const subjectCache = new Map<string, SubjectIdentity>();
+    for (const slot of slotsToInsert) {
+      const subjectKey = normalizeSubjectName(slot.subjectName);
+      let subject = subjectCache.get(subjectKey);
+      if (!subject) {
+        subject = await upsertSubjectIdentity(tx, userId, sem.id, slot.subjectName, slot.color);
+        subjectCache.set(subjectKey, subject);
+      }
       const sRes = await tx.query(
         `INSERT INTO weekly_class_slots (
            user_id, semester_id, timetable_version_id, subject_id,

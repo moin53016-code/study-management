@@ -133,9 +133,12 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
     if (AUTH_PREVIEW_ONLY) return;
     let disposed = false;
     let request: AbortController | null = null;
+    let lastSuccessfulCheck = 0;
 
-    function refresh() {
+    function refresh(force = false) {
+      if (navigator.onLine && !force && (request || Date.now() - lastSuccessfulCheck < 5000)) return;
       request?.abort();
+      request = null;
       if (!navigator.onLine) {
         // In-memory authorization only. Never infer identity from IndexedDB/localStorage.
         setState(previous => previous.identity
@@ -147,6 +150,7 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
       request = controller;
       void readApplicationSession(controller.signal).then(identity => {
         if (!disposed && !controller.signal.aborted) {
+          lastSuccessfulCheck = Date.now();
           setState(previous => previous.identity?.id === identity?.id && previous.identity?.email === identity?.email
             && previous.identity?.name === identity?.name && !previous.loading && !previous.error
             ? previous : { identity, loading: false, error: null });
@@ -155,13 +159,15 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
         if (!disposed && !controller.signal.aborted) {
           setState({ identity: null, loading: false, error: "Unable to verify your session. Reconnect or reload to try again." });
         }
+      }).finally(() => {
+        if (request === controller) request = null;
       });
     }
     function invalidate() {
       request?.abort();
       // Explicit sign-out/account-change event locks the previous account immediately.
       setState({ identity: null, loading: true, error: null });
-      refresh();
+      refresh(true);
     }
     function onStorage(event: StorageEvent) {
       if (event.key === SESSION_STORAGE_KEY || event.key === null) invalidate();
@@ -170,13 +176,15 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
       if (document.visibilityState === "visible") refresh();
     }
     // Schedule initial browser work after mounting; no synchronous effect state initialization.
-    const start = window.setTimeout(refresh, 0);
+    const start = window.setTimeout(() => refresh(true), 0);
     const interval = window.setInterval(() => {
       if (document.visibilityState === "visible" && navigator.onLine) refresh();
     }, 30000);
-    window.addEventListener("focus", refresh);
-    window.addEventListener("online", refresh);
-    window.addEventListener("offline", refresh);
+    const onFocus = () => refresh();
+    const onNetworkChange = () => refresh(true);
+    window.addEventListener("focus", onFocus);
+    window.addEventListener("online", onNetworkChange);
+    window.addEventListener("offline", onNetworkChange);
     window.addEventListener(SESSION_EVENT, invalidate);
     window.addEventListener("storage", onStorage);
     document.addEventListener("visibilitychange", onVisibility);
@@ -185,9 +193,9 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
       request?.abort();
       window.clearTimeout(start);
       window.clearInterval(interval);
-      window.removeEventListener("focus", refresh);
-      window.removeEventListener("online", refresh);
-      window.removeEventListener("offline", refresh);
+      window.removeEventListener("focus", onFocus);
+      window.removeEventListener("online", onNetworkChange);
+      window.removeEventListener("offline", onNetworkChange);
       window.removeEventListener(SESSION_EVENT, invalidate);
       window.removeEventListener("storage", onStorage);
       document.removeEventListener("visibilitychange", onVisibility);

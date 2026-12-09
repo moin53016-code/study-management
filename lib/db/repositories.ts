@@ -419,47 +419,39 @@ export async function ensureOccurrencesGeneratedThrough(
     toDate: throughDate,
   });
 
-  for (const draft of drafts) {
-    // Check if an occurrence already exists for the exact same date & time & subject (e.g. preserved marked record from an earlier version)
-    const dupCheck = await tx.query(
-      `SELECT 1 FROM dated_class_occurrences
-       WHERE semester_id = $1 AND class_date = $2 AND start_time = $3 AND end_time = $4
-         AND subject_id = $5 AND deleted_at IS NULL AND is_extra = FALSE`,
-      [
-        draft.semesterId,
-        draft.classDate,
-        draft.startTime,
-        draft.endTime,
-        draft.subjectId,
-      ]
-    );
-    if (dupCheck.rows.length > 0) continue;
+  // Existing occurrences were already loaded above. Avoid one duplicate
+  // lookup and one insert round trip per lecture.
+  const occurrenceKey = (item: { classDate: string; startTime: string; endTime: string; subjectId: string }) =>
+    JSON.stringify([item.classDate, item.startTime, item.endTime, item.subjectId]);
+  const existingKeys = new Set(existing.filter(item => !item.isExtra).map(occurrenceKey));
+  const pending = drafts.filter(draft => {
+    const key = occurrenceKey(draft);
+    if (existingKeys.has(key)) return false;
+    existingKeys.add(key);
+    return true;
+  });
 
+  for (let offset = 0; offset < pending.length; offset += 200) {
+    const chunk = pending.slice(offset, offset + 200);
+    const values: unknown[] = [];
+    const rows = chunk.map(draft => {
+      const start = values.length;
+      values.push(draft.userId, draft.semesterId, draft.subjectId, draft.subjectNameSnapshot,
+        draft.timetableVersionId, draft.weeklySlotId, draft.classDate, draft.startTime,
+        draft.endTime, draft.startsAtUtc.toISOString(), draft.endsAtUtc.toISOString(),
+        draft.room, draft.classType, draft.color, draft.status);
+      const p = (n: number) => "$" + (start + n);
+      return "(" + Array.from({ length: 14 }, (_, i) => p(i + 1)).join(",") + ",FALSE,FALSE," + p(15) + ")";
+    });
     await tx.query(
       `INSERT INTO dated_class_occurrences (
          user_id, semester_id, subject_id, subject_name_snapshot,
          timetable_version_id, weekly_slot_id, class_date,
          start_time, end_time, starts_at_utc, ends_at_utc,
          room, class_type, color, is_extra, overrides_holiday, status
-       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,FALSE,FALSE,$15)
+       ) VALUES ${rows.join(",")}
        ON CONFLICT DO NOTHING`,
-      [
-        draft.userId,
-        draft.semesterId,
-        draft.subjectId,
-        draft.subjectNameSnapshot,
-        draft.timetableVersionId,
-        draft.weeklySlotId,
-        draft.classDate,
-        draft.startTime,
-        draft.endTime,
-        draft.startsAtUtc.toISOString(),
-        draft.endsAtUtc.toISOString(),
-        draft.room,
-        draft.classType,
-        draft.color,
-        draft.status,
-      ]
+      values
     );
   }
 
@@ -609,35 +601,29 @@ export async function saveTimetableVersion(
       : input.slots;
     const subjectCache = new Map<string, SubjectIdentity>();
     for (const slot of slotsToInsert) {
-      const subjectKey = normalizeSubjectName(slot.subjectName);
-      let subject = subjectCache.get(subjectKey);
-      if (!subject) {
-        subject = await upsertSubjectIdentity(tx, userId, sem.id, slot.subjectName, slot.color);
-        subjectCache.set(subjectKey, subject);
+      const key = normalizeSubjectName(slot.subjectName);
+      if (!subjectCache.has(key)) {
+        subjectCache.set(key, await upsertSubjectIdentity(tx, userId, sem.id, slot.subjectName, slot.color));
       }
-      const sRes = await tx.query(
+    }
+    for (let offset = 0; offset < slotsToInsert.length; offset += 200) {
+      const values: unknown[] = [];
+      const rows = slotsToInsert.slice(offset, offset + 200).map(slot => {
+        const subject = subjectCache.get(normalizeSubjectName(slot.subjectName))!;
+        const start = values.length;
+        values.push(userId, sem.id, version.id, subject.id, subject.name, slot.dayOfWeek,
+          slot.startTime, slot.endTime, slot.room ?? null, slot.classType, slot.batchSection ?? null, slot.color);
+        return "(" + Array.from({ length: 12 }, (_, i) => "$" + (start + i + 1)).join(",") + ")";
+      });
+      const result = await tx.query(
         `INSERT INTO weekly_class_slots (
            user_id, semester_id, timetable_version_id, subject_id,
            subject_name_snapshot, day_of_week, start_time, end_time,
            room, class_type, batch_section, color
-         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
-         RETURNING *`,
-        [
-          userId,
-          sem.id,
-          version.id,
-          subject.id,
-          subject.name,
-          slot.dayOfWeek,
-          slot.startTime,
-          slot.endTime,
-          slot.room ?? null,
-          slot.classType,
-          slot.batchSection ?? null,
-          slot.color,
-        ]
+         ) VALUES ${rows.join(",")} RETURNING *`,
+        values
       );
-      insertedSlots.push(mapWeeklySlotRow(sRes.rows[0]));
+      insertedSlots.push(...result.rows.map(mapWeeklySlotRow));
     }
 
     const todayStr = getTodayDateString(sem.timezone, input.now ?? new Date());

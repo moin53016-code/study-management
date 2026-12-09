@@ -73,6 +73,7 @@ interface AppDataContextValue {
   dismissUndo: () => void;
   syncNow: (options?: { fresh?: boolean }) => Promise<void>;
   saveAttendanceTarget: (target: number) => Promise<{ synced: boolean }>;
+  saveDailyAttendanceEdits: (classDate: string, changes: Record<string, { status: AttendanceStatus | "cancelled"; reason?: string }>) => Promise<void>;
   markAttendanceAction: (params: {
     occurrenceId: string;
     status: AttendanceStatus;
@@ -488,6 +489,30 @@ function ScopedAppDataProvider({ children, identity, loading, authError }: {
     }
   }, [userId, accountFetch, syncNow]);
 
+  const dismissUndo = React.useCallback(() => setUndoToast(null), []);
+
+  const saveDailyAttendanceEdits = React.useCallback(async (classDate: string, changes: Record<string, { status: AttendanceStatus | "cancelled"; reason?: string }>) => {
+    if (!userId || !selectedSemester || closingRef.current || !mountedRef.current) throw new Error("The active semester is not ready.");
+    const db = getUserOfflineDb(userId);
+    await db.transaction("rw", [db.occurrences, db.attendanceRecords, db.syncQueue], async () => {
+      for (const [occurrenceId, change] of Object.entries(changes)) {
+        const occ = await db.occurrences.get(occurrenceId);
+        if (!occ || occ.userId !== userId || occ.semesterId !== selectedSemester.id || occ.classDate !== classDate || occ.deletedAt || occ.status === "holiday_excluded") throw new Error("The schedule changed. Reopen the editor.");
+        if (change.status === "cancelled") {
+          if (occ.status !== "cancelled") await queueOccurrenceStatusOffline({ userId, occurrenceId, action: "cancel", reason: change.reason });
+        } else {
+          if (new Date(occ.endsAtUtc).getTime() > Date.now()) throw new Error("Attendance cannot be changed before the class ends.");
+          if (occ.status === "cancelled") await queueOccurrenceStatusOffline({ userId, occurrenceId, action: "restore" });
+          const previous = await db.attendanceRecords.where("occurrenceId").equals(occurrenceId).first();
+          if ((previous?.status ?? "unmarked") !== change.status) await queueAttendanceMarkOffline({ userId, semesterId: selectedSemester.id, occurrenceId, status: change.status });
+        }
+      }
+    });
+    setUndoToast(null);
+    setSyncState(navigator.onLine ? "sync_pending" : "saved_local");
+    if (navigator.onLine) await syncNow({ fresh: true });
+  }, [userId, selectedSemester, syncNow]);
+
   const markAttendanceAction = React.useCallback(
     async (params: {
       occurrenceId: string;
@@ -739,7 +764,8 @@ function ScopedAppDataProvider({ children, identity, loading, authError }: {
         notifications,
         unreadNotificationCount,
         undoToast,
-        dismissUndo: () => setUndoToast(null),
+        dismissUndo,
+        saveDailyAttendanceEdits,
         syncNow,
         saveAttendanceTarget,
         markAttendanceAction,

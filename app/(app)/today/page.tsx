@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import Link from "next/link";
+
 import {
   ArrowRight,
   CalendarDays,
@@ -10,7 +11,6 @@ import {
   CheckCheck,
   Clock,
   MapPin,
-  RefreshCw,
 } from "lucide-react";
 
 import { useAppData } from "@/components/providers/AppDataProvider";
@@ -25,9 +25,22 @@ import {
 } from "@/components/ui/primitives";
 
 import {
+  AttendanceAnalytics,
+  SemesterDataNotice,
+  SubjectHealthCard,
+  WeeklyAttendanceCard,
+  useAnalyticsClock,
+} from "@/components/domain/AttendanceAnalytics";
+
+import {
   computeAttendanceSummary,
   getOccurrenceLifecycle,
 } from "@/features/attendance/calculations";
+
+import {
+  buildFutureLectures,
+  getWeeklyAttendance,
+} from "@/features/attendance/analytics";
 
 import {
   isDateExcludedByOffOrHoliday,
@@ -44,7 +57,8 @@ export default function TodayPage() {
     profile,
     activeSemester,
     selectedSemester,
-    selectSemesterId,
+    semesterDataReady,
+    timetableVersions,
     weeklySlots,
     holidays,
     occurrences,
@@ -52,110 +66,141 @@ export default function TodayPage() {
     syncState,
   } = useAppData();
 
-  const [now, setNow] = React.useState(() => new Date());
+  const now = useAnalyticsClock();
 
-  React.useEffect(() => {
-    const timer = window.setInterval(
-      () => setNow(new Date()),
-      30000
-    );
-
-    return () => window.clearInterval(timer);
-  }, []);
-
-  const activeSemesterId = activeSemester?.id;
-  const selectedSemesterId = selectedSemester?.id;
-
-  // Dashboard always shows the active semester.
-  // Do not accidentally display an archived semester
-  // after returning from History or Reports.
-  React.useEffect(() => {
-    if (
-      activeSemesterId &&
-      selectedSemesterId !== activeSemesterId
-    ) {
-      selectSemesterId(activeSemesterId);
-    }
-  }, [
-    activeSemesterId,
-    selectedSemesterId,
-    selectSemesterId,
-  ]);
+  const activeId = activeSemester?.id;
 
   const timezone =
     activeSemester?.timezone ??
     profile?.timezone ??
     "UTC";
 
-  const todayStr = getTodayDateString(timezone, now);
+  const today = getTodayDateString(
+    timezone,
+    now
+  );
 
-  const timeFmt = profile?.timeFormat ?? "12h";
+  const timeFmt =
+    profile?.timeFormat ?? "12h";
 
-  const semesterOccurrences = React.useMemo(
+  const eligible = React.useMemo(
     () =>
       occurrences.filter(
-        (occ) =>
-          occ.semesterId === activeSemesterId &&
-          !occ.deletedAt
+        (o) =>
+          o.semesterId === activeId &&
+          !o.deletedAt
       ),
-    [occurrences, activeSemesterId]
+    [occurrences, activeId]
   );
 
-  const attMap = React.useMemo(
+  const records = React.useMemo(
+    () =>
+      attendanceRecords.filter(
+        (r) => r.semesterId === activeId
+      ),
+    [attendanceRecords, activeId]
+  );
+
+  const marks = React.useMemo(
     () =>
       new Map(
-        attendanceRecords.map((record) => [
-          record.occurrenceId,
-          record.status,
+        records.map((r) => [
+          r.occurrenceId,
+          r.status,
         ])
       ),
-    [attendanceRecords]
+    [records]
   );
 
-  const summary = React.useMemo(() => {
-    if (!activeSemester) return null;
+  const summary = React.useMemo(
+    () =>
+      activeSemester
+        ? computeAttendanceSummary(
+            eligible,
+            records,
+            activeSemester.targetPercent,
+            now
+          )
+        : null,
+    [
+      activeSemester,
+      eligible,
+      records,
+      now,
+    ]
+  );
 
-    return computeAttendanceSummary(
-      semesterOccurrences,
-      attendanceRecords,
-      activeSemester.targetPercent,
-      now
-    );
-  }, [
-    activeSemester,
-    semesterOccurrences,
-    attendanceRecords,
-    now,
-  ]);
+  const weekly = React.useMemo(
+    () =>
+      getWeeklyAttendance(
+        eligible,
+        records,
+        timezone,
+        now
+      ),
+    [
+      eligible,
+      records,
+      timezone,
+      now,
+    ]
+  );
+
+  const future = React.useMemo(
+    () =>
+      activeSemester && semesterDataReady
+        ? buildFutureLectures({
+            semester: activeSemester,
+            versions: timetableVersions,
+            slots: weeklySlots,
+            holidays,
+            occurrences: eligible,
+            attendanceRecords: records,
+            now,
+          })
+        : [],
+    [
+      activeSemester,
+      semesterDataReady,
+      timetableVersions,
+      weeklySlots,
+      holidays,
+      eligible,
+      records,
+      now,
+    ]
+  );
 
   const dayOccurrences = React.useMemo(
     () =>
-      semesterOccurrences
-        .filter((occ) => occ.classDate === todayStr)
-        .sort((a, b) =>
-          a.startTime.localeCompare(b.startTime)
-        ),
-    [semesterOccurrences, todayStr]
-  );
-
-  const nextUpcomingToday = React.useMemo(
-    () =>
-      dayOccurrences
+      eligible
         .filter(
-          (occ) =>
-            occ.status === "scheduled" &&
-            new Date(occ.endsAtUtc).getTime() >
-              now.getTime()
+          (o) => o.classDate === today
         )
         .sort((a, b) =>
-          a.startsAtUtc.localeCompare(b.startsAtUtc)
-        )[0],
-    [dayOccurrences, now]
+          a.startTime.localeCompare(
+            b.startTime
+          )
+        ),
+    [eligible, today]
   );
+
+  const next = dayOccurrences
+    .filter(
+      (o) =>
+        o.status === "scheduled" &&
+        new Date(o.endsAtUtc).getTime() >
+          now.getTime()
+    )
+    .sort((a, b) =>
+      a.startsAtUtc.localeCompare(
+        b.startsAtUtc
+      )
+    )[0];
 
   const dayExclusion = activeSemester
     ? isDateExcludedByOffOrHoliday(
-        todayStr,
+        today,
         activeSemester.weeklyOffDays,
         holidays
       )
@@ -164,30 +209,27 @@ export default function TodayPage() {
         reason: null,
       };
 
-  const dailyProgress = React.useMemo(() => {
-    const eligible = dayOccurrences.filter(
-      (occ) => occ.status === "scheduled"
+  const dailyEligible =
+    dayOccurrences.filter(
+      (o) => o.status === "scheduled"
     );
 
-    const total = eligible.length;
+  const total = dailyEligible.length;
 
-    const marked = eligible.filter((occ) => {
-      const status = attMap.get(occ.id);
-      return status === "present" || status === "absent";
-    }).length;
+  const marked = dailyEligible.filter(
+    (o) =>
+      marks.get(o.id) === "present" ||
+      marks.get(o.id) === "absent"
+  ).length;
 
-    return {
-      total,
-      marked,
-      percentage:
-        total > 0
-          ? Math.round((marked / total) * 100)
-          : 0,
-      completed: total > 0 && marked === total,
-    };
-  }, [dayOccurrences, attMap]);
+  const completed =
+    total > 0 && marked === total;
 
-  if (!activeSemester) {
+  const progress = total
+    ? Math.round((100 * marked) / total)
+    : 0;
+
+  if (!activeSemester || !summary) {
     return (
       <div className="space-y-5">
         <h1 className="text-2xl font-semibold tracking-tight">
@@ -195,7 +237,7 @@ export default function TodayPage() {
         </h1>
 
         <Card>
-          <CardContent className="py-10 text-center space-y-3">
+          <CardContent className="space-y-3 py-10 text-center">
             <CalendarDays className="mx-auto h-10 w-10 text-indigo-600" />
 
             <h2 className="text-lg font-semibold">
@@ -203,7 +245,8 @@ export default function TodayPage() {
             </h2>
 
             <p className="text-sm text-slate-500">
-              Start a semester to track classes and attendance.
+              Start a semester to track classes
+              and attendance.
             </p>
 
             <Link
@@ -218,21 +261,25 @@ export default function TodayPage() {
     );
   }
 
-  if (selectedSemesterId !== activeSemesterId) {
+  if (
+    selectedSemester?.id !== activeId ||
+    !semesterDataReady
+  ) {
     return (
-      <div
-        role="status"
-        className="flex items-center gap-2 py-10 text-sm text-slate-500"
-      >
-        <RefreshCw className="h-4 w-4 animate-spin" />
-        Loading active semester...
+      <div className="space-y-4">
+        <h1 className="text-2xl font-semibold">
+          Today
+        </h1>
+
+        <SemesterDataNotice />
       </div>
     );
   }
 
   return (
     <div className="space-y-5">
-      {/* Read-only dashboard heading */}
+
+      {/* Dashboard Header */}
 
       <div>
         <p className="text-xs font-medium uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
@@ -240,13 +287,21 @@ export default function TodayPage() {
         </p>
 
         <h1 className="text-2xl font-semibold tracking-tight">
-          Today · {formatReadableDate(todayStr)}
+          Today · {formatReadableDate(today)}
         </h1>
       </div>
 
-      {/* Dashboard metrics */}
+      {syncState === "offline" && (
+        <Alert variant="warning">
+          You are offline. Showing locally
+          available academic records.
+        </Alert>
+      )}
 
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      {/* Top Summary Cards */}
+
+      <div className="grid grid-cols-1 gap-3 min-[360px]:grid-cols-2 lg:grid-cols-4">
+
         {/* Overall Attendance */}
 
         <Card>
@@ -257,53 +312,39 @@ export default function TodayPage() {
           </CardHeader>
 
           <CardContent>
-            {summary && summary.projection.percentage !== null ? (
-              <>
-                <p className="text-2xl font-bold">
-                  {summary.projection.percentage}%
-                </p>
+            <p className="text-2xl font-bold tabular-nums">
+              {summary.projection.percentage ===
+              null
+                ? "—"
+                : `${summary.projection.percentage}%`}
+            </p>
 
-                <p className="mt-1 text-xs text-slate-500">
-                  {summary.present} Present ·{" "}
-                  {summary.absent} Absent (Target{" "}
-                  {activeSemester.targetPercent}%)
-                </p>
-              </>
-            ) : (
-              <>
-                <p className="text-sm font-semibold">
-                  No attendance recorded
-                </p>
+            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+              {summary.present} /{" "}
+              {summary.totalMarked} Classes
+            </p>
 
-                <p className="mt-1 text-xs text-slate-500">
-                  Target: {activeSemester.targetPercent}%
-                </p>
-              </>
+            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+              Targeted{" "}
+              {activeSemester.targetPercent}%
+            </p>
+
+            {!summary.totalMarked && (
+              <p className="mt-1 text-[11px] text-slate-500">
+                No attendance recorded
+              </p>
             )}
           </CardContent>
         </Card>
 
-        {/* Ended and Unmarked */}
+        {/* Weekly Attendance */}
 
-        <Card>
-          <CardHeader className="pb-1">
-            <CardTitle className="text-xs font-medium uppercase tracking-wider">
-              Ended &amp; Unmarked
-            </CardTitle>
-          </CardHeader>
-
-          <CardContent>
-            <p className="text-2xl font-bold text-amber-600 dark:text-amber-400">
-              {summary?.unmarkedEnded ?? 0}
-            </p>
-
-            <p className="mt-1 text-xs text-slate-500">
-              {summary && summary.unmarkedEnded > 0
-                ? "Ended classes awaiting your mark"
-                : "All ended classes are marked"}
-            </p>
-          </CardContent>
-        </Card>
+        <WeeklyAttendanceCard
+          percentage={weekly.percentage}
+          days={weekly.days}
+          present={weekly.present}
+          total={weekly.total}
+        />
 
         {/* Next Class Today */}
 
@@ -315,22 +356,22 @@ export default function TodayPage() {
           </CardHeader>
 
           <CardContent>
-            {nextUpcomingToday ? (
+            {next ? (
               <>
-                <p className="truncate text-base font-semibold">
-                  {nextUpcomingToday.subjectNameSnapshot}
+                <p className="break-words text-base font-semibold">
+                  {next.subjectNameSnapshot}
                 </p>
 
-                <p className="mt-1 flex items-center gap-1.5 text-xs text-slate-500">
+                <p className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-slate-500">
                   <Clock className="h-3.5 w-3.5 shrink-0" />
 
                   {formatTimeDisplay(
-                    nextUpcomingToday.startTime,
+                    next.startTime,
                     timeFmt
                   )}
 
-                  {nextUpcomingToday.room
-                    ? ` · ${nextUpcomingToday.room}`
+                  {next.room
+                    ? ` · ${next.room}`
                     : ""}
                 </p>
               </>
@@ -348,7 +389,7 @@ export default function TodayPage() {
           </CardContent>
         </Card>
 
-        {/* Minimal Today's Progress */}
+        {/* Today's Progress */}
 
         <Card>
           <CardHeader className="pb-1">
@@ -359,27 +400,28 @@ export default function TodayPage() {
 
           <CardContent className="space-y-3">
             <div className="flex items-center justify-between gap-2">
+
               <div className="flex items-baseline gap-1.5">
                 <span
                   className={`text-2xl font-bold tabular-nums ${
-                    dailyProgress.completed
+                    completed
                       ? "text-emerald-600 dark:text-emerald-400"
-                      : dailyProgress.total === 0
+                      : total === 0
                       ? "text-slate-400"
                       : "text-indigo-600 dark:text-indigo-400"
                   }`}
                 >
-                  {dailyProgress.marked}
+                  {marked}
                 </span>
 
-                <span className="text-base font-medium tabular-nums text-slate-400">
-                  / {dailyProgress.total}
+                <span className="text-base font-medium text-slate-400">
+                  / {total}
                 </span>
               </div>
 
-              {dailyProgress.completed ? (
+              {completed ? (
                 <CheckCheck className="h-6 w-6 text-emerald-600 dark:text-emerald-400" />
-              ) : dailyProgress.total === 0 ? (
+              ) : total === 0 ? (
                 <CalendarOff className="h-6 w-6 text-slate-400" />
               ) : (
                 <ChartNoAxesCombined className="h-6 w-6 text-indigo-500 dark:text-indigo-400" />
@@ -391,18 +433,18 @@ export default function TodayPage() {
               aria-label="Today's attendance marking progress"
               aria-valuemin={0}
               aria-valuemax={100}
-              aria-valuenow={dailyProgress.percentage}
-              aria-valuetext={`${dailyProgress.marked} of ${dailyProgress.total} classes marked`}
-              className="h-1.5 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800"
+              aria-valuenow={progress}
+              aria-valuetext={`${marked} of ${total} classes marked`}
+              className="h-1.5 overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800"
             >
               <div
                 className={`h-full rounded-full transition-[width] duration-500 motion-reduce:transition-none ${
-                  dailyProgress.completed
+                  completed
                     ? "bg-emerald-500"
                     : "bg-indigo-500 dark:bg-indigo-400"
                 }`}
                 style={{
-                  width: `${dailyProgress.percentage}%`,
+                  width: `${progress}%`,
                 }}
               />
             </div>
@@ -410,207 +452,195 @@ export default function TodayPage() {
         </Card>
       </div>
 
-      {syncState === "offline" && (
-        <Alert variant="warning">
-          You are offline. Showing locally available academic records.
-        </Alert>
-      )}
+      {/* Attendance Analytics */}
 
-      {/* Read-only schedule and subject health */}
+      <AttendanceAnalytics
+        summary={summary}
+        target={activeSemester.targetPercent}
+        futureLectures={future}
+      />
+
+      {/* Schedule and Subject Health */}
 
       <div className="grid gap-5 lg:grid-cols-3">
-        <div className="lg:col-span-2">
-          <Card>
-            <CardHeader className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between border-b border-slate-100 pb-4 dark:border-slate-800">
-              <div>
-                <CardTitle>Today&apos;s Schedule</CardTitle>
 
-                <p className="mt-0.5 text-xs text-slate-500">
-                  {formatReadableDate(todayStr)}
-                </p>
+        {/* Today's Schedule */}
+
+        <Card className="min-w-0 lg:col-span-2">
+          <CardHeader className="flex flex-col gap-2 border-b border-slate-100 pb-4 dark:border-slate-800 sm:flex-row sm:items-center sm:justify-between">
+
+            <div>
+              <CardTitle>
+                Today&apos;s Schedule
+              </CardTitle>
+
+              <p className="mt-0.5 text-xs text-slate-500">
+                {formatReadableDate(today)}
+              </p>
+            </div>
+
+            <Link
+              href="/schedule"
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-indigo-600 hover:underline dark:text-indigo-400"
+            >
+              Manage Schedule
+
+              <ArrowRight className="h-3.5 w-3.5" />
+            </Link>
+
+          </CardHeader>
+
+          <CardContent className="space-y-3 pt-4">
+
+            {!dayOccurrences.length ? (
+              <div className="space-y-2 py-7 text-center">
+
+                {dayExclusion.excluded ? (
+                  <>
+                    <CalendarOff className="mx-auto h-9 w-9 text-slate-400" />
+
+                    <p className="text-sm font-medium">
+                      {dayExclusion.reason ===
+                      "weekly_off"
+                        ? "Weekly Off Day"
+                        : "Confirmed Holiday"}
+                    </p>
+                  </>
+                ) : !weeklySlots.length ? (
+                  <>
+                    <CalendarDays className="mx-auto h-9 w-9 text-slate-400" />
+
+                    <p className="text-sm font-medium">
+                      No timetable yet
+                    </p>
+
+                    <Link
+                      href="/timetable"
+                      className="text-sm font-medium text-indigo-600 hover:underline dark:text-indigo-400"
+                    >
+                      Set Up Timetable
+                    </Link>
+                  </>
+                ) : (
+                  <>
+                    <Clock className="mx-auto h-9 w-9 text-slate-400" />
+
+                    <p className="text-sm font-medium">
+                      No classes scheduled today
+                    </p>
+                  </>
+                )}
+
               </div>
-
-              <Link
-                href="/schedule"
-                className="inline-flex items-center gap-1.5 text-xs font-medium text-indigo-600 hover:underline dark:text-indigo-400"
-              >
-                Manage Schedule
-                <ArrowRight className="h-3.5 w-3.5" />
-              </Link>
-            </CardHeader>
-
-            <CardContent className="pt-4 space-y-3">
-              {dayOccurrences.length === 0 ? (
-                <div className="py-7 text-center space-y-2">
-                  {dayExclusion.excluded ? (
-                    <>
-                      <CalendarOff className="mx-auto h-9 w-9 text-slate-400" />
-
-                      <p className="text-sm font-medium">
-                        {dayExclusion.reason === "weekly_off"
-                          ? "Weekly Off Day"
-                          : "Confirmed Holiday"}
-                      </p>
-                    </>
-                  ) : weeklySlots.length === 0 ? (
-                    <>
-                      <CalendarDays className="mx-auto h-9 w-9 text-slate-400" />
-
-                      <p className="text-sm font-medium">
-                        No timetable yet
-                      </p>
-
-                      <Link
-                        href="/timetable"
-                        className="inline-flex text-sm font-medium text-indigo-600 hover:underline dark:text-indigo-400"
-                      >
-                        Set Up Timetable
-                      </Link>
-                    </>
-                  ) : (
-                    <>
-                      <Clock className="mx-auto h-9 w-9 text-slate-400" />
-
-                      <p className="text-sm font-medium">
-                        No classes scheduled today
-                      </p>
-                    </>
-                  )}
-                </div>
-              ) : (
-                dayOccurrences.map((occ) => {
-                  const currentAtt =
-                    attMap.get(occ.id) ?? "unmarked";
-
-                  const lifecycle = getOccurrenceLifecycle(
+            ) : (
+              dayOccurrences.map((occ) => {
+                const lifecycle =
+                  getOccurrenceLifecycle(
                     occ,
-                    currentAtt,
+                    marks.get(occ.id) ??
+                      "unmarked",
                     now
                   );
 
-                  return (
+                return (
+                  <div
+                    key={occ.id}
+                    className="flex items-start gap-3 rounded-xl border border-slate-200 p-3.5 dark:border-slate-800"
+                  >
+
                     <div
-                      key={occ.id}
-                      className="flex items-start gap-3 rounded-xl border border-slate-200 p-3.5 dark:border-slate-800"
-                    >
-                      <div
-                        className="mt-1 h-9 w-1.5 shrink-0 rounded-full"
-                        style={{
-                          backgroundColor: occ.color || "#4f46e5",
-                        }}
-                      />
+                      className="mt-1 h-9 w-1.5 shrink-0 rounded-full"
+                      style={{
+                        backgroundColor:
+                          occ.color ||
+                          "#4f46e5",
+                      }}
+                    />
 
-                      <div className="min-w-0 flex-1 space-y-1">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <p className="text-sm font-semibold break-words">
-                            {occ.subjectNameSnapshot}
-                          </p>
+                    <div className="min-w-0 flex-1 space-y-1">
 
-                          <LifecycleBadge lifecycle={lifecycle} />
+                      <div className="flex flex-wrap items-center gap-2">
 
-                          {occ.isExtra && (
-                            <span className="rounded-md bg-indigo-50 px-2 py-0.5 text-[11px] font-medium text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300">
-                              Extra Class
-                            </span>
-                          )}
+                        <p className="break-words text-sm font-semibold">
+                          {occ.subjectNameSnapshot}
+                        </p>
 
-                          {occ.classType === "practical" && (
-                            <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] text-slate-600 dark:bg-slate-800 dark:text-slate-300">
-                              Practical
-                            </span>
-                          )}
-                        </div>
+                        <LifecycleBadge
+                          lifecycle={lifecycle}
+                        />
 
-                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
-                          <span className="inline-flex items-center gap-1">
-                            <Clock className="h-3.5 w-3.5" />
-
-                            {formatTimeDisplay(occ.startTime, timeFmt)}
-                            {" – "}
-                            {formatTimeDisplay(occ.endTime, timeFmt)}
+                        {occ.isExtra && (
+                          <span className="rounded-md bg-indigo-50 px-2 py-0.5 text-[11px] font-medium text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300">
+                            Extra Class
                           </span>
+                        )}
 
-                          {occ.room && (
-                            <span className="inline-flex items-center gap-1">
-                              <MapPin className="h-3.5 w-3.5" />
-                              {occ.room}
-                            </span>
-                          )}
-                        </div>
+                        {occ.classType ===
+                          "practical" && (
+                          <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                            Practical
+                          </span>
+                        )}
 
-                        {occ.status === "cancelled" &&
-                          occ.cancelReason && (
-                            <p className="text-[11px] text-slate-500">
-                              Reason: {occ.cancelReason}
-                            </p>
-                          )}
                       </div>
+
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
+
+                        <span className="inline-flex items-center gap-1">
+                          <Clock className="h-3.5 w-3.5" />
+
+                          {formatTimeDisplay(
+                            occ.startTime,
+                            timeFmt
+                          )}
+
+                          {" – "}
+
+                          {formatTimeDisplay(
+                            occ.endTime,
+                            timeFmt
+                          )}
+                        </span>
+
+                        {occ.room && (
+                          <span className="inline-flex items-center gap-1">
+                            <MapPin className="h-3.5 w-3.5" />
+
+                            {occ.room}
+                          </span>
+                        )}
+
+                      </div>
+
+                      {occ.status ===
+                        "cancelled" &&
+                        occ.cancelReason && (
+                          <p className="text-[11px] text-slate-500">
+                            Reason:{" "}
+                            {occ.cancelReason}
+                          </p>
+                        )}
+
                     </div>
-                  );
-                })
-              )}
-            </CardContent>
-          </Card>
-        </div>
+                  </div>
+                );
+              })
+            )}
+
+          </CardContent>
+        </Card>
 
         {/* Subject Health */}
 
-        <div>
-          <Card>
-            <CardHeader>
-              <CardTitle>Subject Health</CardTitle>
-            </CardHeader>
-
-            <CardContent className="space-y-3">
-              {!summary || summary.subjects.length === 0 ? (
-                <p className="text-xs text-slate-500">
-                  Subject attendance projections will appear once
-                  classes are scheduled.
-                </p>
-              ) : (
-                summary.subjects.map((subject) => (
-                  <div
-                    key={subject.subjectId}
-                    className="rounded-lg border border-slate-100 p-3 dark:border-slate-800"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="truncate text-sm font-medium">
-                        {subject.subjectName}
-                      </span>
-
-                      <span
-                        className={`text-sm font-semibold ${
-                          subject.projection.percentage === null
-                            ? "text-slate-500"
-                            : subject.projection.percentage >=
-                              activeSemester.targetPercent
-                            ? "text-emerald-600 dark:text-emerald-400"
-                            : "text-red-600 dark:text-red-400"
-                        }`}
-                      >
-                        {subject.projection.percentage !== null
-                          ? `${subject.projection.percentage}%`
-                          : "—"}
-                      </span>
-                    </div>
-
-                    <p className="mt-1 text-[11px] text-slate-500">
-                      {subject.projection.message}
-                    </p>
-                  </div>
-                ))
-              )}
-
-              <Link
-                href="/attendance"
-                className="flex items-center justify-center gap-1.5 rounded-lg border border-slate-200 px-3 py-2 text-xs font-medium hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800"
-              >
-                View Target Calculator
-                <ArrowRight className="h-3.5 w-3.5" />
-              </Link>
-            </CardContent>
-          </Card>
+        <div className="min-w-0">
+          <SubjectHealthCard
+            subjects={summary.subjects}
+            target={
+              activeSemester.targetPercent
+            }
+          />
         </div>
+
       </div>
     </div>
   );

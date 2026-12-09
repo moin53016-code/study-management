@@ -1,17 +1,3 @@
-import {
-  calculateTargetProjection,
-} from "@/features/attendance/calculations";
-
-import {
-  buildRegularOccurrenceDrafts,
-} from "@/features/timetable/schedule-engine";
-
-import {
-  addDaysToDateString,
-  getDayOfWeekFromDateString,
-  getTodayDateString,
-} from "@/lib/dates/timezone";
-
 import type {
   AttendanceRecord,
   DatedClassOccurrence,
@@ -21,399 +7,349 @@ import type {
   WeeklyClassSlot,
 } from "@/lib/types/domain";
 
-type AttendanceMark = Pick<
+import {
+  calculateTargetProjection,
+  getOccurrenceLifecycle,
+} from "@/features/attendance/calculations";
+
+import {
+  buildRegularOccurrenceDrafts,
+} from "@/features/timetable/schedule-engine";
+
+import {
+  getTodayDateString,
+  getDayOfWeekFromDateString,
+  addDaysToDateString,
+} from "@/lib/dates/timezone";
+
+type Mark = Pick<
   AttendanceRecord,
   "occurrenceId" | "status"
 >;
 
-export interface WeeklyDayAttendance {
+export const RECOVERY_HORIZON_DAYS = 366;
+
+export interface WeeklyAttendanceDay {
   date: string;
   label: string;
   present: number;
   absent: number;
   total: number;
   percentage: number | null;
-  isFuture: boolean;
 }
 
-export interface WeeklyAttendance {
-  startDate: string;
-  endDate: string;
-  present: number;
-  absent: number;
-  total: number;
-  percentage: number | null;
-  days: WeeklyDayAttendance[];
-}
-
-const WEEKDAYS = [
-  "Mon",
-  "Tue",
-  "Wed",
-  "Thu",
-  "Fri",
-  "Sat",
-];
-
-export function getAttendancePercentage(
-  present: number,
-  absent: number
-): number | null {
-  const total = present + absent;
-
-  return total > 0
-    ? (present / total) * 100
-    : null;
-}
-
+// Monday to Saturday in semester timezone.
+// No recorded attendance is null, not 0%.
 export function getWeeklyAttendance(
   occurrences: DatedClassOccurrence[],
-  attendanceRecords: AttendanceMark[],
-  today: string
-): WeeklyAttendance {
-  const dayOfWeek = getDayOfWeekFromDateString(today);
+  records: Mark[],
+  timezone: string,
+  now = new Date()
+) {
+  const today = getTodayDateString(timezone, now);
 
-  // Monday is the beginning of the academic week.
-  const mondayOffset = (dayOfWeek + 6) % 7;
-
-  const startDate = addDaysToDateString(
+  const monday = addDaysToDateString(
     today,
-    -mondayOffset
+    -((getDayOfWeekFromDateString(today) + 6) % 7)
   );
 
-  const endDate = addDaysToDateString(startDate, 5);
-
-  const attendanceMap = new Map(
-    attendanceRecords.map((record) => [
-      record.occurrenceId,
-      record.status,
-    ])
-  );
-
-  const days: WeeklyDayAttendance[] = WEEKDAYS.map(
-    (label, index) => ({
-      date: addDaysToDateString(startDate, index),
-      label,
-      present: 0,
-      absent: 0,
-      total: 0,
-      percentage: null,
-      isFuture:
-        addDaysToDateString(startDate, index) > today,
-    })
-  );
+  const days: WeeklyAttendanceDay[] = [
+    "Mon",
+    "Tue",
+    "Wed",
+    "Thu",
+    "Fri",
+    "Sat",
+  ].map((label, index) => ({
+    date: addDaysToDateString(monday, index),
+    label,
+    present: 0,
+    absent: 0,
+    total: 0,
+    percentage: null,
+  }));
 
   const byDate = new Map(
     days.map((day) => [day.date, day])
   );
 
-  for (const occurrence of occurrences) {
-    if (
-      occurrence.deletedAt ||
-      occurrence.status !== "scheduled" ||
-      occurrence.classDate > today
-    ) {
+  const marks = new Map(
+    records.map((record) => [
+      record.occurrenceId,
+      record.status,
+    ])
+  );
+
+  for (const occ of occurrences) {
+    if (occ.deletedAt || occ.classDate > today) {
       continue;
     }
 
-    const day = byDate.get(occurrence.classDate);
+    const day = byDate.get(occ.classDate);
 
     if (!day) continue;
 
-    const status = attendanceMap.get(occurrence.id);
+    const lifecycle = getOccurrenceLifecycle(
+      occ,
+      marks.get(occ.id) ?? "unmarked",
+      now
+    );
 
-    if (status === "present") {
-      day.present += 1;
-    } else if (status === "absent") {
-      day.absent += 1;
+    if (lifecycle === "present") {
+      day.present++;
+    } else if (lifecycle === "absent") {
+      day.absent++;
     }
   }
-
-  let present = 0;
-  let absent = 0;
 
   for (const day of days) {
     day.total = day.present + day.absent;
 
-    day.percentage = getAttendancePercentage(
-      day.present,
-      day.absent
-    );
-
-    present += day.present;
-    absent += day.absent;
+    day.percentage = day.total
+      ? Math.round((100 * day.present) / day.total)
+      : null;
   }
 
+  const present = days.reduce(
+    (sum, day) => sum + day.present,
+    0
+  );
+
+  const absent = days.reduce(
+    (sum, day) => sum + day.absent,
+    0
+  );
+
+  const total = present + absent;
+
   return {
-    startDate,
-    endDate,
+    startDate: monday,
+    endDate: days[5].date,
+    days,
     present,
     absent,
-    total: present + absent,
-    percentage: getAttendancePercentage(present, absent),
-    days,
+    total,
+    percentage: total
+      ? Math.round((100 * present) / total)
+      : null,
   };
 }
 
-export interface ForecastLecture {
+export interface FutureScheduleInput {
+  semester: Semester;
+  versions: TimetableVersion[];
+  slots: WeeklyClassSlot[];
+  holidays: Holiday[];
+  occurrences: DatedClassOccurrence[];
+  attendanceRecords: Mark[];
+  now?: Date;
+  horizonDays?: number;
+}
+
+export interface FutureLecture {
   date: string;
   subjectId: string;
-  endsAtMs: number;
-  source: "existing" | "projected";
+  startsAt: number;
 }
 
-export interface FutureLecturePlan {
-  lectures: ForecastLecture[];
-  throughDate: string;
-}
-
-export interface RecoveryEstimate {
-  requiredLectures: number | null;
-  collegeDays: number | null;
-  recoveryDate: string | null;
-  availableLectures: number;
-  exceedsForecast: boolean;
-}
-
-export const FORECAST_HORIZON_DAYS = 730;
-
-function regularClassKey(item: {
+function regularKey(occ: {
   classDate: string;
   subjectId: string;
   startTime: string;
   endTime: string;
 }) {
   return [
-    item.classDate,
-    item.subjectId,
-    item.startTime,
-    item.endTime,
+    occ.classDate,
+    occ.subjectId,
+    occ.startTime.slice(0, 5),
+    occ.endTime.slice(0, 5),
   ].join("|");
 }
 
-export function buildFutureLecturePlan(params: {
-  semester: Semester;
-  versions: TimetableVersion[];
-  slots: WeeklyClassSlot[];
-  holidays: Holiday[];
-  occurrences: DatedClassOccurrence[];
-  attendanceRecords: AttendanceMark[];
-  now?: Date;
-  horizonDays?: number;
-}): FutureLecturePlan {
-  const {
-    semester,
-    versions,
-    slots,
-    holidays,
-    occurrences,
-    attendanceRecords,
-    now = new Date(),
-    horizonDays = FORECAST_HORIZON_DAYS,
-  } = params;
+/**
+ * Read-only timetable forecast.
+ *
+ * Existing occurrences take precedence over drafts.
+ * Cancelled and holiday-excluded classes are ignored.
+ * Old timetable version duplicates are prevented.
+ *
+ * No database records are created.
+ */
+export function buildFutureLectures(
+  input: FutureScheduleInput
+): FutureLecture[] {
+  const { semester } = input;
+
+  if (semester.status !== "active") {
+    return [];
+  }
+
+  const now = input.now ?? new Date();
 
   const today = getTodayDateString(
     semester.timezone,
     now
   );
 
-  const safeHorizon = Number.isFinite(horizonDays)
+  const requested =
+    input.horizonDays ?? RECOVERY_HORIZON_DAYS;
+
+  const horizon = Number.isFinite(requested)
     ? Math.min(
-        FORECAST_HORIZON_DAYS,
-        Math.max(0, Math.floor(horizonDays))
+        RECOVERY_HORIZON_DAYS,
+        Math.max(0, Math.floor(requested))
       )
-    : FORECAST_HORIZON_DAYS;
+    : RECOVERY_HORIZON_DAYS;
 
-  const throughDate = addDaysToDateString(
+  const through = addDaysToDateString(
     today,
-    safeHorizon
+    horizon
   );
 
-  if (semester.status !== "active") {
-    return { lectures: [], throughDate };
-  }
-
-  const semesterOccurrences = occurrences.filter(
-    (occurrence) =>
-      occurrence.semesterId === semester.id &&
-      !occurrence.deletedAt
+  const existing = input.occurrences.filter(
+    (o) =>
+      o.semesterId === semester.id &&
+      !o.deletedAt
   );
 
-  const semesterVersions = versions.filter(
-    (version) => version.semesterId === semester.id
+  const regular = new Set(
+    existing
+      .filter((o) => !o.isExtra)
+      .map(regularKey)
   );
 
-  const semesterSlots = slots.filter(
-    (slot) => slot.semesterId === semester.id
-  );
-
-  const semesterHolidays = holidays.filter(
-    (holiday) => holiday.semesterId === semester.id
-  );
-
-  const attendanceMap = new Map(
-    attendanceRecords.map((record) => [
-      record.occurrenceId,
-      record.status,
+  const marks = new Map(
+    input.attendanceRecords.map((r) => [
+      r.occurrenceId,
+      r.status,
     ])
   );
 
-  const nowMs = now.getTime();
+  const future: FutureLecture[] = [];
 
-  const lectures: ForecastLecture[] = [];
-
-  // Respect existing occurrences, including extra classes.
-  // Do not count a marked class a second time.
-  for (const occurrence of semesterOccurrences) {
-    if (
-      occurrence.status !== "scheduled" ||
-      occurrence.classDate < today ||
-      occurrence.classDate > throughDate ||
-      occurrence.classDate < semester.startDate
-    ) {
-      continue;
-    }
-
-    const endsAtMs = new Date(
-      occurrence.endsAtUtc
+  for (const o of existing) {
+    const startsAt = new Date(
+      o.startsAtUtc
     ).getTime();
 
-    if (!Number.isFinite(endsAtMs) || endsAtMs <= nowMs) {
-      continue;
-    }
-
-    const attendance = attendanceMap.get(occurrence.id);
-
     if (
-      attendance === "present" ||
-      attendance === "absent"
+      o.classDate < today ||
+      o.classDate > through ||
+      o.status !== "scheduled" ||
+      !Number.isFinite(startsAt) ||
+      startsAt < now.getTime() ||
+      (marks.get(o.id) ?? "unmarked") !==
+        "unmarked"
     ) {
       continue;
     }
 
-    lectures.push({
-      date: occurrence.classDate,
-      subjectId: occurrence.subjectId,
-      endsAtMs,
-      source: "existing",
+    future.push({
+      date: o.classDate,
+      subjectId: o.subjectId,
+      startsAt,
     });
   }
-
-  // Match the server's duplicate-prevention behavior.
-  // Cancelled and holiday-excluded occurrences also block
-  // replacement drafts for the same regular class.
-  const existingRegularKeys = new Set(
-    semesterOccurrences
-      .filter((occurrence) => !occurrence.isExtra)
-      .map(regularClassKey)
-  );
 
   const drafts = buildRegularOccurrenceDrafts({
     semester,
-    versions: semesterVersions,
-    slots: semesterSlots,
-    holidays: semesterHolidays,
-    existingOccurrences: semesterOccurrences,
+
+    versions: input.versions.filter(
+      (v) => v.semesterId === semester.id
+    ),
+
+    slots: input.slots.filter(
+      (s) => s.semesterId === semester.id
+    ),
+
+    holidays: input.holidays.filter(
+      (h) =>
+        h.semesterId === semester.id &&
+        !h.deletedAt
+    ),
+
+    existingOccurrences: existing,
     fromDate: today,
-    toDate: throughDate,
+    toDate: through,
   });
 
   for (const draft of drafts) {
-    const key = regularClassKey(draft);
+    const startsAt =
+      draft.startsAtUtc.getTime();
+
+    const key = regularKey(draft);
 
     if (
       draft.status !== "scheduled" ||
-      existingRegularKeys.has(key)
+      startsAt < now.getTime() ||
+      regular.has(key)
     ) {
       continue;
     }
 
-    existingRegularKeys.add(key);
+    regular.add(key);
 
-    const endsAtMs = draft.endsAtUtc.getTime();
-
-    if (!Number.isFinite(endsAtMs) || endsAtMs <= nowMs) {
-      continue;
-    }
-
-    lectures.push({
+    future.push({
       date: draft.classDate,
       subjectId: draft.subjectId,
-      endsAtMs,
-      source: "projected",
+      startsAt,
     });
   }
 
-  lectures.sort(
-    (a, b) =>
-      a.endsAtMs - b.endsAtMs ||
-      a.date.localeCompare(b.date)
+  return future.sort(
+    (a, b) => a.startsAt - b.startsAt
   );
-
-  return {
-    lectures,
-    throughDate,
-  };
 }
 
 export function estimateRecovery(
   requiredLectures: number | null,
-  lectures: ForecastLecture[]
-): RecoveryEstimate {
-  if (requiredLectures === null) {
+  lectures: FutureLecture[]
+) {
+  if (requiredLectures === 0) {
     return {
-      requiredLectures: null,
-      collegeDays: null,
-      recoveryDate: null,
-      availableLectures: lectures.length,
-      exceedsForecast: false,
-    };
-  }
-
-  if (requiredLectures <= 0) {
-    return {
-      requiredLectures: 0,
+      requiredLectures,
       collegeDays: 0,
-      recoveryDate: null,
-      availableLectures: lectures.length,
-      exceedsForecast: false,
+      estimatedDate: null,
     };
   }
 
-  if (requiredLectures > lectures.length) {
+  if (
+    requiredLectures === null ||
+    requiredLectures > lectures.length ||
+    requiredLectures < 0
+  ) {
     return {
       requiredLectures,
       collegeDays: null,
-      recoveryDate: null,
-      availableLectures: lectures.length,
-      exceedsForecast: true,
+      estimatedDate: null,
     };
   }
 
-  const needed = lectures.slice(0, requiredLectures);
-
-  const collegeDays = new Set(
-    needed.map((lecture) => lecture.date)
-  ).size;
+  const used = lectures.slice(
+    0,
+    requiredLectures
+  );
 
   return {
     requiredLectures,
-    collegeDays,
-    recoveryDate: needed[needed.length - 1].date,
-    availableLectures: lectures.length,
-    exceedsForecast: false,
+
+    collegeDays: new Set(
+      used.map((l) => l.date)
+    ).size,
+
+    estimatedDate:
+      used[used.length - 1]?.date ?? null,
   };
 }
 
 export function getRecoveryMilestones(
   present: number,
   absent: number,
-  targetPercent: number,
-  lectures: ForecastLecture[],
-  unmarkedEnded = 0
+  target: number,
+  lectures: FutureLecture[]
 ) {
-  const targets = Array.from(
-    new Set([
+  const targets = [
+    ...new Set([
       30,
       40,
       50,
@@ -422,48 +358,38 @@ export function getRecoveryMilestones(
       75,
       80,
       90,
-      targetPercent,
-    ])
-  )
-    .filter(
-      (target) =>
-        Number.isInteger(target) &&
-        target >= 1 &&
-        target <= 100
-    )
-    .sort((a, b) => a - b);
-
-  return targets.map((target) => {
-    const projection = calculateTargetProjection(
-      present,
-      absent,
       target,
-      unmarkedEnded
-    );
+    ]),
+  ].sort((a, b) => a - b);
 
-    return {
-      target,
-      status: projection.status,
-      ...estimateRecovery(
-        projection.requiredFutureClasses,
-        lectures
-      ),
-    };
-  });
+  return targets.map((t) => ({
+    target: t,
+
+    ...estimateRecovery(
+      calculateTargetProjection(
+        present,
+        absent,
+        t
+      ).requiredFutureClasses,
+
+      lectures
+    ),
+  }));
 }
 
-export function getProjectedAttendance(
+export function projectedAttendance(
   present: number,
   absent: number,
-  futurePresent: number
+  extra: number
 ): number | null {
-  const future = Math.max(
+  const added = Math.max(
     0,
-    Math.floor(futurePresent)
+    Math.floor(extra)
   );
 
-  return getAttendancePercentage(
-    present + future,
-    absent
-  );
+  const total = present + absent + added;
+
+  return total
+    ? (100 * (present + added)) / total
+    : null;
 }

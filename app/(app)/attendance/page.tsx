@@ -2,55 +2,136 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { AlertTriangle, CheckCircle2, Info, Target } from "lucide-react";
-import { useAppData } from "@/components/providers/AppDataProvider";
+
+import {
+  useAppData,
+} from "@/components/providers/AppDataProvider";
+
 import {
   Alert,
-  Button,
   Card,
   CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-  FieldLabel,
-  Input,
 } from "@/components/ui/primitives";
-import { computeAttendanceSummary } from "@/features/attendance/calculations";
+
+import {
+  AttendanceAnalytics,
+  AttendanceTargetEditor,
+  SemesterDataNotice,
+  SubjectHealthCard,
+  useAnalyticsClock,
+  useAttendanceTargetDraft,
+} from "@/components/domain/AttendanceAnalytics";
+
+import {
+  computeAttendanceSummary,
+} from "@/features/attendance/calculations";
+
+import {
+  buildFutureLectures,
+} from "@/features/attendance/analytics";
 
 export default function AttendancePage() {
-  const { activeSemester, occurrences, attendanceRecords } = useAppData();
-  const semesterId = activeSemester?.id ?? null;
-  const defaultTarget = activeSemester?.targetPercent ?? 75;
-  const [targetSource, setTargetSource] = React.useState({ semesterId, defaultTarget });
-  const [targetInput, setTargetInput] = React.useState(defaultTarget);
+  const {
+    activeSemester,
+    selectedSemester,
+    selectSemesterId,
+    semesterDataReady,
+    occurrences,
+    attendanceRecords,
+    timetableVersions,
+    weeklySlots,
+    holidays,
+    syncState,
+  } = useAppData();
 
-  // Reset only when the semester or its saved target actually changes.
-  // A background snapshot refresh must not overwrite the user's draft.
-  if (targetSource.semesterId !== semesterId || targetSource.defaultTarget !== defaultTarget) {
-    setTargetSource({ semesterId, defaultTarget });
-    setTargetInput(defaultTarget);
-  }
+  const draft = useAttendanceTargetDraft();
 
-  const safeTarget = Math.min(100, Math.max(1, Math.round(targetInput || 75)));
+  const now = useAnalyticsClock();
 
-  const summary = React.useMemo(() => {
-    return computeAttendanceSummary(
-      occurrences,
-      attendanceRecords,
-      safeTarget,
-      new Date()
-    );
-  }, [occurrences, attendanceRecords, safeTarget]);
+  const id = activeSemester?.id;
 
-  if (!activeSemester) {
+  const eligible = React.useMemo(
+    () =>
+      occurrences.filter(
+        (o) =>
+          o.semesterId === id &&
+          !o.deletedAt
+      ),
+    [occurrences, id]
+  );
+
+  const records = React.useMemo(
+    () =>
+      attendanceRecords.filter(
+        (r) => r.semesterId === id
+      ),
+    [attendanceRecords, id]
+  );
+
+  const summary = React.useMemo(
+    () =>
+      activeSemester
+        ? computeAttendanceSummary(
+            eligible,
+            records,
+            draft.preview,
+            now
+          )
+        : null,
+    [
+      activeSemester,
+      eligible,
+      records,
+      draft.preview,
+      now,
+    ]
+  );
+
+  const future = React.useMemo(
+    () =>
+      activeSemester && semesterDataReady
+        ? buildFutureLectures({
+            semester: activeSemester,
+            versions: timetableVersions,
+            slots: weeklySlots,
+            holidays,
+            occurrences: eligible,
+            attendanceRecords: records,
+            now,
+          })
+        : [],
+    [
+      activeSemester,
+      semesterDataReady,
+      timetableVersions,
+      weeklySlots,
+      holidays,
+      eligible,
+      records,
+      now,
+    ]
+  );
+
+  // No active semester
+
+  if (!activeSemester || !summary) {
     return (
       <div className="space-y-4">
-        <h1 className="text-2xl font-semibold">Attendance</h1>
+        <h1 className="text-2xl font-semibold">
+          Attendance &amp; Analytics
+        </h1>
+
         <Card>
-          <CardContent className="py-10 text-center space-y-2">
-            <p className="font-medium">No active semester</p>
-            <Link href="/semesters">
-              <Button size="sm">Manage Semesters</Button>
+          <CardContent className="space-y-3 py-10 text-center">
+            <p className="font-medium">
+              No active semester
+            </p>
+
+            <Link
+              href="/semesters"
+              className="inline-flex rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white"
+            >
+              Manage Semesters
             </Link>
           </CardContent>
         </Card>
@@ -58,157 +139,102 @@ export default function AttendancePage() {
     );
   }
 
+  // Prevent archived semester records from
+  // appearing in active semester analytics.
+
+  if (
+    selectedSemester?.id !== id ||
+    !semesterDataReady
+  ) {
+    return (
+      <div className="space-y-4">
+        <h1 className="text-2xl font-semibold">
+          Attendance &amp; Analytics
+        </h1>
+
+        <SemesterDataNotice />
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-5">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight">
-            Attendance &amp; Targets
-          </h1>
-          <p className="text-sm text-slate-500 dark:text-slate-400">
-            {activeSemester.name} · Overall percentage uses total Present /
-            (Present + Absent) across eligible classes.
-          </p>
-        </div>
 
-        <div className="w-full sm:w-48">
-          <FieldLabel htmlFor="target-pct">Target percentage (%)</FieldLabel>
-          <div className="flex items-center gap-2">
-            <Target className="h-4 w-4 text-indigo-600 shrink-0" />
-            <Input
-              id="target-pct"
-              type="number"
-              min={1}
-              max={100}
-              value={targetInput}
-              onChange={(e) => setTargetInput(Number(e.target.value))}
-            />
-          </div>
-        </div>
+      {/* Page Header */}
+
+      <div>
+        <p className="text-xs font-medium uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
+          {activeSemester.name} · Active Semester
+        </p>
+
+        <h1 className="text-2xl font-semibold tracking-tight">
+          Attendance &amp; Analytics
+        </h1>
+
+        <p className="mt-1 text-sm text-slate-500">
+          Overall attendance uses Present /
+          (Present + Absent), not the average
+          of subject percentages.
+        </p>
       </div>
 
+      {/* Offline Status */}
+
+      {syncState === "offline" && (
+        <Alert variant="warning">
+          Offline: analytics use the locally
+          saved attendance and timetable.
+        </Alert>
+      )}
+
+      {/* Global Attendance Target */}
+
+      <AttendanceTargetEditor
+        draft={draft}
+        allowPreview
+      />
+
+      {/* Incomplete Attendance Warning */}
+
       {summary.unmarkedEnded > 0 && (
-        <Alert variant="warning" title="Unmarked Ended Classes">
-          You have <strong>{summary.unmarkedEnded}</strong> ended class
-          {summary.unmarkedEnded === 1 ? "" : "es"} still marked as Unmarked.
-          Unmarked classes are excluded from percentages and never converted to
-          Absent automatically—projections below are estimates until marked.{" "}
-          <Link href="/history?unmarked=1" className="underline font-medium">
+        <Alert
+          variant="warning"
+          title="Attendance estimates are incomplete"
+        >
+          {summary.unmarkedEnded} ended classes
+          are still unmarked and are excluded
+          from projections.{" "}
+
+          <Link
+            href="/history?unmarked=1"
+            onClick={() =>
+              selectSemesterId(activeSemester.id)
+            }
+            className="font-medium underline"
+          >
             Review unmarked classes
           </Link>
         </Alert>
       )}
 
-      {/* Overall Summary Card */}
-      <Card>
-        <CardHeader>
-          <CardTitle>Overall Attendance</CardTitle>
-          <CardDescription>
-            Excludes cancelled classes ({summary.cancelled}), holiday-excluded
-            classes ({summary.holidayExcluded}), and upcoming classes (
-            {summary.upcoming}).
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          {summary.projection.hasRecords ? (
-            <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-              <div className="flex items-baseline gap-3">
-                <span
-                  className={`text-4xl font-bold ${
-                    (summary.projection.percentage ?? 0) >= safeTarget
-                      ? "text-emerald-600 dark:text-emerald-400"
-                      : "text-red-600 dark:text-red-400"
-                  }`}
-                >
-                  {summary.projection.percentage}%
-                </span>
-                <span className="text-sm text-slate-500">
-                  ({summary.present} Present / {summary.totalMarked} Marked)
-                </span>
-              </div>
-              <div className="flex flex-wrap gap-3 text-xs">
-                <span className="rounded-md bg-emerald-50 px-2.5 py-1 font-medium text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
-                  Present: {summary.present}
-                </span>
-                <span className="rounded-md bg-red-50 px-2.5 py-1 font-medium text-red-700 dark:bg-red-950/60 dark:text-red-300">
-                  Absent: {summary.absent}
-                </span>
-                <span className="rounded-md bg-amber-50 px-2.5 py-1 font-medium text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
-                  Unmarked: {summary.unmarkedEnded}
-                </span>
-              </div>
-            </div>
-          ) : (
-            <div className="flex items-center gap-2 text-sm font-medium text-slate-600 dark:text-slate-300">
-              <Info className="h-4 w-4 text-indigo-600" />
-              <span>{summary.projection.message}</span>
-            </div>
-          )}
+      {/* Detailed Attendance Analytics */}
 
-          {summary.projection.hasRecords && (
-            <div className="rounded-lg bg-slate-50 p-3 text-sm dark:bg-slate-800/60 flex items-start gap-2.5">
-              {summary.projection.status === "met" ? (
-                <CheckCircle2 className="h-4 w-4 text-emerald-600 mt-0.5 shrink-0" />
-              ) : (
-                <AlertTriangle className="h-4 w-4 text-amber-600 mt-0.5 shrink-0" />
-              )}
-              <p>{summary.projection.message}</p>
-            </div>
-          )}
-        </CardContent>
-      </Card>
+      <AttendanceAnalytics
+        summary={summary}
+        target={draft.preview}
+        futureLectures={future}
+        detailed
+      />
 
-      {/* Per-Subject Breakdown */}
-      <div className="grid gap-4 md:grid-cols-2">
-        {summary.subjects.length === 0 ? (
-          <Card className="md:col-span-2">
-            <CardContent className="py-8 text-center text-sm text-slate-500">
-              No classes scheduled yet for this semester.
-            </CardContent>
-          </Card>
-        ) : (
-          summary.subjects.map((sub) => (
-            <Card key={sub.subjectId}>
-              <CardHeader className="pb-2">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <span
-                      className="h-3 w-3 rounded-full shrink-0"
-                      style={{ backgroundColor: sub.color }}
-                    />
-                    <CardTitle className="truncate">{sub.subjectName}</CardTitle>
-                  </div>
-                  <span
-                    className={`text-lg font-bold ${
-                      sub.projection.percentage === null
-                        ? "text-slate-500 text-sm font-medium"
-                        : sub.projection.percentage >= safeTarget
-                        ? "text-emerald-600 dark:text-emerald-400"
-                        : "text-red-600 dark:text-red-400"
-                    }`}
-                  >
-                    {sub.projection.percentage !== null
-                      ? `${sub.projection.percentage}%`
-                      : "No attendance recorded"}
-                  </span>
-                </div>
-              </CardHeader>
-              <CardContent className="space-y-3">
-                <div className="flex flex-wrap gap-2 text-xs text-slate-600 dark:text-slate-300">
-                  <span>Present: {sub.present}</span>
-                  <span>· Absent: {sub.absent}</span>
-                  <span>· Unmarked: {sub.unmarkedEnded}</span>
-                  {sub.cancelled > 0 && <span>· Cancelled: {sub.cancelled}</span>}
-                  {sub.extraCount > 0 && <span>· Extra: {sub.extraCount}</span>}
-                </div>
-                <p className="text-xs text-slate-600 dark:text-slate-400 rounded-md bg-slate-50 p-2.5 dark:bg-slate-800/50">
-                  {sub.projection.message}
-                </p>
-              </CardContent>
-            </Card>
-          ))
-        )}
-      </div>
+      {/* Detailed Subject Health */}
+
+      <SubjectHealthCard
+        subjects={summary.subjects}
+        target={draft.preview}
+        futureLectures={future}
+        detailed
+      />
+
     </div>
   );
 }

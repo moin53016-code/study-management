@@ -1,0 +1,6 @@
+{
+  "name": "Study Management",
+  "short_name": "Study",
+  "description": "Student timetable and attendance management application",
+  "manifest": "/manifest.webmanifest"
+}

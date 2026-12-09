@@ -16,10 +16,11 @@ import {
   queueExtraClassOffline,
   queueOccurrenceStatusOffline,
   runSyncCycle,
+  semesterSnapshotKey,
   type SyncState,
 } from "@/features/sync/sync-engine";
 import { authClient, AUTH_PREVIEW_ONLY } from "@/lib/auth/client";
-import { accountHeaders } from "@/lib/auth/account-binding";
+import { accountHeaders, accountMatches, ACCOUNT_HEADER } from "@/lib/auth/account-binding";
 import { readApplicationSession, notifyAuthSessionChanged, SESSION_EVENT, SESSION_STORAGE_KEY, subscribeOnline, onlineSnapshot, serverOnlineSnapshot, type BrowserIdentity } from "@/lib/auth/browser-session";
 import type {
   AttendanceRecord,
@@ -58,6 +59,7 @@ interface AppDataContextValue {
   semesters: Semester[];
   activeSemester: Semester | null;
   selectedSemester: Semester | null;
+  semesterDataReady: boolean;
   selectSemesterId: (id: string | null) => void;
   subjects: SubjectIdentity[];
   timetableVersions: TimetableVersion[];
@@ -69,7 +71,8 @@ interface AppDataContextValue {
   unreadNotificationCount: number;
   undoToast: UndoToast | null;
   dismissUndo: () => void;
-  syncNow: () => Promise<void>;
+  syncNow: (options?: { fresh?: boolean }) => Promise<void>;
+  saveAttendanceTarget: (target: number) => Promise<{ synced: boolean }>;
   markAttendanceAction: (params: {
     occurrenceId: string;
     status: AttendanceStatus;
@@ -203,6 +206,7 @@ function ScopedAppDataProvider({ children, identity, loading, authError }: {
   authError: string | null;
 }) {
   const router = useRouter();
+  const pathname = usePathname();
   const { setTheme } = useTheme();
   const userId = identity?.id ?? null;
   const authEmail = identity?.email ?? null;
@@ -268,6 +272,7 @@ function ScopedAppDataProvider({ children, identity, loading, authError }: {
       attendanceRecords,
       pendingCount,
       storedConflicts,
+      meta,
     ] = await Promise.all([
       db.profiles.toArray(),
       db.semesters.toArray(),
@@ -279,6 +284,7 @@ function ScopedAppDataProvider({ children, identity, loading, authError }: {
       db.attendanceRecords.toArray(),
       db.syncQueue.count(),
       getStoredConflicts(userId),
+      db.meta.toArray(),
     ]);
     return {
       profile: profiles.find(item => item.authUserId === userId) ?? null,
@@ -291,6 +297,7 @@ function ScopedAppDataProvider({ children, identity, loading, authError }: {
       attendanceRecords,
       pendingCount,
       storedConflicts,
+      meta,
     };
   }, [userId]);
 
@@ -298,17 +305,24 @@ function ScopedAppDataProvider({ children, identity, loading, authError }: {
   const semesters = React.useMemo(() => offlineData?.semesters ?? [], [offlineData?.semesters]);
   const activeSemester =
     semesters.find((s) => s.status === "active") ?? null;
-  const selectedSemester =
-    (selectedSemesterId
-      ? semesters.find((s) => s.id === selectedSemesterId)
-      : undefined) ?? activeSemester;
-
+  // Only History is allowed to select archived records. All operational pages
+  // always use the active semester, regardless of the previous History selection.
+  const isHistory = pathname === "/history" || pathname?.startsWith("/history/");
+  const selectedSemester = (isHistory && selectedSemesterId
+    ? semesters.find(s => s.id === selectedSemesterId)
+    : undefined) ?? activeSemester;
   const targetSemId = selectedSemester?.id ?? null;
+  // Existing pre-upgrade caches with actual records can still be read offline.
+  // Empty/not-yet-downloaded bundles must not be displayed as zero attendance.
+  const semesterDataReady = !targetSemId || !!offlineData?.meta.some(m => m.key === semesterSnapshotKey(targetSemId)) ||
+    !!offlineData?.occurrences.some(o => o.semesterId === targetSemId) ||
+    !!offlineData?.weeklySlots.some(s => s.semesterId === targetSemId) ||
+    !!offlineData?.timetableVersions.some(v => v.semesterId === targetSemId);
 
   const subjects = React.useMemo(
     () =>
       (offlineData?.subjects ?? []).filter(
-        (s) => !targetSemId || s.semesterId === targetSemId
+        (s) => s.semesterId === targetSemId
       ),
     [offlineData?.subjects, targetSemId]
   );
@@ -316,7 +330,7 @@ function ScopedAppDataProvider({ children, identity, loading, authError }: {
   const timetableVersions = React.useMemo(
     () =>
       (offlineData?.timetableVersions ?? []).filter(
-        (v) => !targetSemId || v.semesterId === targetSemId
+        (v) => v.semesterId === targetSemId
       ),
     [offlineData?.timetableVersions, targetSemId]
   );
@@ -324,7 +338,7 @@ function ScopedAppDataProvider({ children, identity, loading, authError }: {
   const weeklySlots = React.useMemo(
     () =>
       (offlineData?.weeklySlots ?? []).filter(
-        (s) => !targetSemId || s.semesterId === targetSemId
+        (s) => s.semesterId === targetSemId
       ),
     [offlineData?.weeklySlots, targetSemId]
   );
@@ -332,7 +346,7 @@ function ScopedAppDataProvider({ children, identity, loading, authError }: {
   const holidays = React.useMemo(
     () =>
       (offlineData?.holidays ?? []).filter(
-        (h) => (!targetSemId || h.semesterId === targetSemId) && !h.deletedAt
+        (h) => h.semesterId === targetSemId && !h.deletedAt
       ),
     [offlineData?.holidays, targetSemId]
   );
@@ -340,7 +354,7 @@ function ScopedAppDataProvider({ children, identity, loading, authError }: {
   const occurrences = React.useMemo(
     () =>
       (offlineData?.occurrences ?? []).filter(
-        (o) => (!targetSemId || o.semesterId === targetSemId) && !o.deletedAt
+        (o) => o.semesterId === targetSemId && !o.deletedAt
       ),
     [offlineData?.occurrences, targetSemId]
   );
@@ -348,7 +362,7 @@ function ScopedAppDataProvider({ children, identity, loading, authError }: {
   const attendanceRecords = React.useMemo(
     () =>
       (offlineData?.attendanceRecords ?? []).filter(
-        (a) => !targetSemId || a.semesterId === targetSemId
+        (a) => a.semesterId === targetSemId
       ),
     [offlineData?.attendanceRecords, targetSemId]
   );
@@ -377,17 +391,22 @@ function ScopedAppDataProvider({ children, identity, loading, authError }: {
     } catch { /* Keep current account's notifications on transient failure. */ }
   }, [userId, isOnline, accountFetch]);
 
-  const syncNow = React.useCallback(async () => {
+  const syncNow = React.useCallback(async (options?: { fresh?: boolean }) => {
     if (!userId || closingRef.current || !mountedRef.current) return;
     if (!navigator.onLine) { setSyncState("offline"); return; }
-    if (syncInFlightRef.current) return syncInFlightRef.current;
+    if (syncInFlightRef.current && !options?.fresh) return syncInFlightRef.current;
+    // A post-save refresh must start after any already-running snapshot request.
+    while (syncInFlightRef.current) {
+      await syncInFlightRef.current;
+    }
+    if (!userId || closingRef.current || !mountedRef.current || !navigator.onLine) return;
     const signal = requestControllerRef.current?.signal;
     if (!signal || signal.aborted) return;
     setSyncState("syncing");
     setSyncError(null);
     const task = (async () => {
       try {
-        const result = await runSyncCycle(userId, selectedSemesterId ?? undefined, signal);
+        const result = await runSyncCycle(userId, targetSemId ?? undefined, signal);
         if (signal.aborted || !mountedRef.current) return;
         if (result.ok) {
           setSyncState("synced");
@@ -409,7 +428,7 @@ function ScopedAppDataProvider({ children, identity, loading, authError }: {
     syncInFlightRef.current = task;
     try { await task; }
     finally { if (syncInFlightRef.current === task) syncInFlightRef.current = null; }
-  }, [userId, selectedSemesterId, refreshNotifications]);
+  }, [userId, targetSemId, refreshNotifications]);
 
   React.useEffect(() => {
     if (!userId || !isOnline) return;
@@ -421,7 +440,7 @@ function ScopedAppDataProvider({ children, identity, loading, authError }: {
       if (!cancelled) await syncNow();
     }, 0);
     return () => { cancelled = true; window.clearTimeout(timer); };
-  }, [userId, isOnline, selectedSemesterId, syncNow]);
+  }, [userId, isOnline, targetSemId, syncNow]);
 
   React.useEffect(() => {
     if (!userId) return;
@@ -437,6 +456,37 @@ function ScopedAppDataProvider({ children, identity, loading, authError }: {
     const timer = window.setInterval(() => { void syncNow(); }, 15000);
     return () => window.clearInterval(timer);
   }, [userId, pendingCount, isOnline, syncNow]);
+
+  const saveAttendanceTarget = React.useCallback(async (target: number) => {
+    if (!userId || !navigator.onLine) throw new Error("Connect to the internet to save your target.");
+    if (!Number.isInteger(target) || target < 1 || target > 100) {
+      throw new Error("Enter a whole-number target from 1 to 100.");
+    }
+    const res = await accountFetch("/api/profile", {
+      method: "PATCH", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ defaultTargetPercent: target }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error ?? "Failed to save attendance target.");
+    if (!accountMatches(res.headers.get(ACCOUNT_HEADER), userId) ||
+        data.profile?.authUserId !== userId || data.profile.defaultTargetPercent !== target) {
+      throw new Error("Unable to verify the saved target. Refresh and try again.");
+    }
+    await syncNow({ fresh: true });
+    if (!mountedRef.current || requestControllerRef.current?.signal.aborted) return { synced: false };
+    // A server save may succeed while pending attendance edits prevent hydration.
+    // Confirm the actual local snapshot rather than claiming sync success blindly.
+    try {
+      const db = getUserOfflineDb(userId);
+      const [cachedProfile, cachedSemesters] = await Promise.all([
+        db.profiles.get(userId), db.semesters.toArray(),
+      ]);
+      const active = cachedSemesters.find(s => s.status === "active");
+      return { synced: cachedProfile?.defaultTargetPercent === target && (!active || active.targetPercent === target) };
+    } catch {
+      return { synced: false };
+    }
+  }, [userId, accountFetch, syncNow]);
 
   const markAttendanceAction = React.useCallback(
     async (params: {
@@ -678,6 +728,7 @@ function ScopedAppDataProvider({ children, identity, loading, authError }: {
         semesters,
         activeSemester,
         selectedSemester,
+        semesterDataReady,
         selectSemesterId: setSelectedSemesterId,
         subjects,
         timetableVersions,
@@ -690,6 +741,7 @@ function ScopedAppDataProvider({ children, identity, loading, authError }: {
         undoToast,
         dismissUndo: () => setUndoToast(null),
         syncNow,
+        saveAttendanceTarget,
         markAttendanceAction,
         bulkMarkAttendanceAction,
         cancelOrRestoreAction,

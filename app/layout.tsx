@@ -21,8 +21,14 @@ export const metadata: Metadata = {
 
 export const viewport: Viewport = {
   themeColor: [
-    { media: "(prefers-color-scheme: light)", color: "#f8fafc" },
-    { media: "(prefers-color-scheme: dark)", color: "#090d16" },
+    {
+      media: "(prefers-color-scheme: light)",
+      color: "#f8fafc",
+    },
+    {
+      media: "(prefers-color-scheme: dark)",
+      color: "#090d16",
+    },
   ],
   width: "device-width",
   initialScale: 1,
@@ -35,9 +41,14 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en" suppressHydrationWarning>
-      <body className="min-h-screen font-sans antialiased bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
+      <body
+        suppressHydrationWarning
+        className="min-h-screen font-sans antialiased bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100"
+      >
         <ThemeProvider>
-          <AppDataProvider>{children}</AppDataProvider>
+          <AppDataProvider>
+            {children}
+          </AppDataProvider>
         </ThemeProvider>
       </body>
     </html>

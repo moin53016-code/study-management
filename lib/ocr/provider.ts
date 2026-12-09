@@ -144,7 +144,11 @@ COLUMN IDENTIFICATION:
 5. Preserve the actual observed course header in
    matchedCourseLabel and sourceCourseLabel.
 6. Do not simply copy the requested label as evidence.
-7. If the course cannot be found, return:
+7. For each Monday through Saturday grid, locate the day heading, then identify the exact requested header using the visible column boundaries. Re-identify the column in every grid; never reuse a column index from a previous day.
+8. Trace each target cell horizontally to its own printed time row. For merged practical cells use only the first and last contiguous time rows covered by that cell. Do not infer timing from adjacent course cells.
+9. Treat blank cells as no class, not as permission to copy neighboring cells. If the target header or cell boundaries are ambiguous, omit the uncertain entry and report the ambiguity in its note when readable.
+10. Before output, independently re-check every extracted subject against its day, exact header, column boundaries and corresponding time row. Exclude any entry whose source cannot be established.
+11. If the course cannot be found, return:
    {"matchedCourseLabel":null,"slots":[]}.
 
 DAY IDENTIFICATION:

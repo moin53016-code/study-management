@@ -34,6 +34,7 @@ import {
   getRecoveryMilestones,
   projectedAttendance,
   RECOVERY_HORIZON_DAYS,
+  type AttendanceProgressPoint,
   type FutureLecture,
   type WeeklyAttendanceDay,
 } from "@/features/attendance/analytics";
@@ -650,16 +651,60 @@ function RecoveryGraph({
   );
 }
 
+function AttendanceProgressGraph({ points, target }: { points: AttendanceProgressPoint[]; target: number }) {
+  const left = 42, right = 576, top = 20, bottom = 155;
+  const y = (value: number) => bottom - (value / 100) * (bottom - top);
+  const first = points[0];
+  const last = points[points.length - 1];
+  const dayTime = (date: string) => Date.parse(date + "T00:00:00Z");
+  const span = first && last ? dayTime(last.date) - dayTime(first.date) : 0;
+  const x = (date: string) => span && first ? left + (dayTime(date) - dayTime(first.date)) / span * (right - left) : (left + right) / 2;
+  const line = points.map(point => x(point.date) + "," + y(point.percentage)).join(" ");
+  const tickIndexes = [...new Set(Array.from({ length: Math.min(5, points.length) }, (_, i) => Math.round(i * (points.length - 1) / Math.max(1, Math.min(5, points.length) - 1))))];
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <p className="text-sm font-semibold">Attendance Progress</p>
+          <p className="mt-1 text-xs text-slate-500">Actual cumulative attendance over time</p>
+        </div>
+        <span className="text-lg font-semibold text-indigo-600 dark:text-indigo-400">{last ? last.percentage.toFixed(1) + "%" : "—"}</span>
+      </div>
+      {!last ? <p className="rounded-lg border border-slate-200 py-8 text-center text-xs text-slate-500 dark:border-slate-800">Mark attendance to see your progress.</p> : (
+        <svg viewBox="0 0 600 190" className="w-full text-slate-500 dark:text-slate-400" role="img" aria-label={`Actual attendance progress, current ${last.percentage.toFixed(1)}%, target ${target}%`}>
+          {[0, 25, 50, 75, 100].map(n => (
+            <g key={n}>
+              <line x1={left} x2={right} y1={y(n)} y2={y(n)} stroke="currentColor" strokeOpacity="0.2" strokeDasharray="4 4" />
+              <text x={left - 6} y={y(n) + 4} textAnchor="end" fontSize="12" fill="currentColor">{n}%</text>
+            </g>
+          ))}
+          {points.length > 1 && <polygon points={`${x(first.date)},${bottom} ${line} ${x(last.date)},${bottom}`} fill="#818cf8" opacity="0.10" />}
+          <line x1={left} x2={right} y1={y(target)} y2={y(target)} stroke="#10b981" strokeWidth="1.5" strokeDasharray="6 4" />
+          <polyline points={line} fill="none" stroke="#818cf8" strokeWidth="3" strokeLinejoin="round" />
+          {points.map((point, i) => <circle key={point.date} cx={x(point.date)} cy={y(point.percentage)} r={i === points.length - 1 ? 4.5 : 2} fill="#818cf8"><title>{point.date}: {point.percentage.toFixed(1)}% ({point.present}/{point.present + point.absent})</title></circle>)}
+          {tickIndexes.map(i => <text key={points[i].date} x={x(points[i].date)} y="176" textAnchor={i === 0 && points.length > 1 ? "start" : i === points.length - 1 && points.length > 1 ? "end" : "middle"} fontSize="11" fill="currentColor">{new Date(points[i].date + "T00:00:00Z").toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" })}</text>)}
+        </svg>
+      )}
+      <div className="flex flex-wrap justify-center gap-4 text-[11px] text-slate-500">
+        <span><span className="mr-1 inline-block h-2 w-2 rounded-full bg-indigo-400" />Actual attendance</span>
+        <span><span className="mr-1 inline-block h-2 w-2 rounded-full bg-emerald-500" />Target {target}%</span>
+      </div>
+    </div>
+  );
+}
+
 export function AttendanceAnalytics({
   summary,
   target,
   futureLectures,
   detailed = false,
+  progressPoints,
 }: {
   summary: OverallAttendanceSummary;
   target: number;
   futureLectures: FutureLecture[];
   detailed?: boolean;
+  progressPoints?: AttendanceProgressPoint[];
 }) {
   const projection = summary.projection;
 
@@ -806,7 +851,9 @@ export function AttendanceAnalytics({
             )}
         </div>
 
-        {projection.hasRecords && (
+        {progressPoints !== undefined ? (
+          <AttendanceProgressGraph points={progressPoints} target={target} />
+        ) : projection.hasRecords && (
           <RecoveryGraph
             present={summary.present}
             absent={summary.absent}

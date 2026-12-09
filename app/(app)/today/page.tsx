@@ -40,6 +40,7 @@ import {
 import {
   buildFutureLectures,
   getWeeklyAttendance,
+  getAttendanceProgress,
 } from "@/features/attendance/analytics";
 
 import {
@@ -129,6 +130,8 @@ export default function TodayPage() {
       now,
     ]
   );
+
+  const progressPoints = React.useMemo(() => getAttendanceProgress(eligible, records, now), [eligible, records, now]);
 
   const weekly = React.useMemo(
     () =>
@@ -458,6 +461,7 @@ export default function TodayPage() {
         summary={summary}
         target={activeSemester.targetPercent}
         futureLectures={future}
+        progressPoints={progressPoints}
       />
 
       {/* Schedule and Subject Health */}
@@ -545,7 +549,7 @@ export default function TodayPage() {
                 return (
                   <div
                     key={occ.id}
-                    className="flex items-start gap-3 rounded-xl border border-slate-200 p-3.5 dark:border-slate-800"
+                    className="flex items-center gap-2 sm:gap-3 rounded-xl border border-slate-200 p-3 dark:border-slate-800"
                   >
 
                     <div
@@ -565,9 +569,6 @@ export default function TodayPage() {
                           {occ.subjectNameSnapshot}
                         </p>
 
-                        <LifecycleBadge
-                          lifecycle={lifecycle}
-                        />
 
                         {occ.isExtra && (
                           <span className="rounded-md bg-indigo-50 px-2 py-0.5 text-[11px] font-medium text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300">
@@ -622,6 +623,7 @@ export default function TodayPage() {
                         )}
 
                     </div>
+                    <div className="ml-auto shrink-0 self-center whitespace-nowrap"><LifecycleBadge lifecycle={lifecycle} /></div>
                   </div>
                 );
               })

@@ -79,7 +79,7 @@ export default function SchedulePage() {
     markAttendanceAction,
     bulkMarkAttendanceAction,
     cancelOrRestoreAction,
-    syncNow,
+    saveDailyAttendanceEdits,
     dismissUndo,
   } = useAppData();
 
@@ -218,7 +218,7 @@ export default function SchedulePage() {
   const dateLocked = dayOccurrences.length > 0 && dayOccurrences.every(occ => occ.status !== "scheduled" || (canMarkAttendance(occ, now).allowed && (attMap.get(occ.id) ?? "unmarked") !== "unmarked"));
   const editing = editingDate === selectedDate;
   const readOnly = dateLocked && !editing;
-  React.useEffect(() => { if (dateLocked) dismissUndo(); }, [dateLocked]); // Clear the last quick undo when the day is completed.
+  React.useEffect(() => { if (dateLocked) dismissUndo(); }, [dateLocked, dismissUndo]); // Clear the last quick undo when the day is completed.
 
   const dayExclusion = activeSemester
     ? isDateExcludedByOffOrHoliday(
@@ -291,9 +291,8 @@ export default function SchedulePage() {
     status: "present" | "absent" | "unmarked"
   ) {
     if (readOnly) return;
-    if (editing) { setDraft(previous => ({ ...previous, [occurrence.id]: { status } })); return; }
     const eligibility = canMarkAttendance(
-      occurrence,
+      editing && draft[occurrence.id]?.status !== "cancelled" ? { ...occurrence, status: "scheduled" } : occurrence,
       new Date()
     );
 
@@ -306,6 +305,7 @@ export default function SchedulePage() {
       return;
     }
 
+    if (editing) { setDraft(previous => ({ ...previous, [occurrence.id]: { status } })); return; }
     await runAction(() =>
       markAttendanceAction({
         occurrenceId: occurrence.id,
@@ -405,21 +405,12 @@ export default function SchedulePage() {
   }
 
   async function saveEdits() {
-    const success = await runAction(async () => {
-      for (const occ of dayOccurrences) {
-        const change = draft[occ.id];
-        if (!change) continue;
-        if (change.status === "cancelled") {
-          if (occ.status !== "cancelled") await cancelOrRestoreAction({ occurrenceId: occ.id, action: "cancel", reason: change.reason });
-        } else {
-          if (occ.status === "cancelled") await cancelOrRestoreAction({ occurrenceId: occ.id, action: "restore" });
-          if (change.status !== (attMap.get(occ.id) ?? "unmarked")) await markAttendanceAction({ occurrenceId: occ.id, status: change.status, previousStatus: attMap.get(occ.id) ?? "unmarked" });
-        }
-      }
-      await syncNow({ fresh: true });
-      dismissUndo();
-    });
-    if (success) { setEditingDate(null); setDraft({}); }
+    if (!editing) return;
+    const success = await runAction(() => saveDailyAttendanceEdits(selectedDate, draft));
+    if (success) {
+      setEditingDate(null);
+      setDraft({});
+    }
   }
 
   if (!activeSemester) {
@@ -510,7 +501,7 @@ export default function SchedulePage() {
               type="date"
               min={activeSemester.startDate}
               value={selectedDate}
-              disabled={busy}
+              disabled={busy || editing}
               onChange={(event) =>
                 changeDate(event.target.value)
               }
@@ -549,7 +540,7 @@ export default function SchedulePage() {
           <Button
             type="button"
             size="sm"
-            disabled={busy}
+            disabled={busy || editing || readOnly}
             onClick={() => {
               setActionError(null);
               setExtraOpen(true);
@@ -792,6 +783,7 @@ export default function SchedulePage() {
                             onClick={() =>
                               void markClass(occ, "present")
                             }
+                            aria-label="Mark present"
                           >
                             <Check className="h-3.5 w-3.5" />
                             <span className="hidden min-[360px]:inline">Present</span>
@@ -811,6 +803,7 @@ export default function SchedulePage() {
                             onClick={() =>
                               void markClass(occ, "absent")
                             }
+                            aria-label="Mark absent"
                           >
                             <X className="h-3.5 w-3.5" />
                             <span className="hidden min-[360px]:inline">Absent</span>

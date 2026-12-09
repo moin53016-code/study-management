@@ -14,6 +14,7 @@ import {
   ChevronRight,
   Clock,
   MapPin,
+  Pencil,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -78,6 +79,8 @@ export default function SchedulePage() {
     markAttendanceAction,
     bulkMarkAttendanceAction,
     cancelOrRestoreAction,
+    syncNow,
+    dismissUndo,
   } = useAppData();
 
   const [now, setNow] = React.useState(() => new Date());
@@ -160,6 +163,8 @@ export default function SchedulePage() {
   const [busy, setBusy] = React.useState(false);
 
   const actionInFlight = React.useRef(false);
+  const [editingDate, setEditingDate] = React.useState<string | null>(null);
+  const [draft, setDraft] = React.useState<Record<string, { status: "present" | "absent" | "unmarked" | "cancelled"; reason?: string }>>({});
 
   const timeFmt = profile?.timeFormat ?? "12h";
 
@@ -210,6 +215,11 @@ export default function SchedulePage() {
     endedEligibleOnDate.length -
     unmarkedEndedOnDate.length;
 
+  const dateLocked = dayOccurrences.length > 0 && dayOccurrences.every(occ => occ.status !== "scheduled" || (canMarkAttendance(occ, now).allowed && (attMap.get(occ.id) ?? "unmarked") !== "unmarked"));
+  const editing = editingDate === selectedDate;
+  const readOnly = dateLocked && !editing;
+  React.useEffect(() => { if (dateLocked) dismissUndo(); }, [dateLocked]); // Clear the last quick undo when the day is completed.
+
   const dayExclusion = activeSemester
     ? isDateExcludedByOffOrHoliday(
         selectedDate,
@@ -222,7 +232,7 @@ export default function SchedulePage() {
       };
 
   function changeDate(date: string) {
-    if (!date || actionInFlight.current) return;
+    if (!date || actionInFlight.current || editing) return;
 
     if (
       activeSemester &&
@@ -280,6 +290,8 @@ export default function SchedulePage() {
     occurrence: DatedClassOccurrence,
     status: "present" | "absent" | "unmarked"
   ) {
+    if (readOnly) return;
+    if (editing) { setDraft(previous => ({ ...previous, [occurrence.id]: { status } })); return; }
     const eligibility = canMarkAttendance(
       occurrence,
       new Date()
@@ -308,7 +320,7 @@ export default function SchedulePage() {
     status: "present" | "absent"
   ) {
     if (
-      actionInFlight.current ||
+      actionInFlight.current || readOnly || editing ||
       endedEligibleOnDate.length === 0
     ) {
       return;
@@ -357,7 +369,11 @@ export default function SchedulePage() {
   }
 
   async function confirmCancelClass() {
-    if (!cancelTarget) return;
+    if (!cancelTarget || readOnly) return;
+    if (editing) {
+      setDraft(previous => ({ ...previous, [cancelTarget.id]: { status: "cancelled", reason: cancelReason.trim() || undefined } }));
+      setCancelTarget(null); setCancelReason(""); return;
+    }
 
     const occurrenceId = cancelTarget.id;
 
@@ -378,12 +394,32 @@ export default function SchedulePage() {
   async function restoreClass(
     occurrence: DatedClassOccurrence
   ) {
+    if (readOnly) return;
+    if (editing) { setDraft(previous => ({ ...previous, [occurrence.id]: { status: attMap.get(occurrence.id) ?? "unmarked" } })); return; }
     await runAction(() =>
       cancelOrRestoreAction({
         occurrenceId: occurrence.id,
         action: "restore",
       })
     );
+  }
+
+  async function saveEdits() {
+    const success = await runAction(async () => {
+      for (const occ of dayOccurrences) {
+        const change = draft[occ.id];
+        if (!change) continue;
+        if (change.status === "cancelled") {
+          if (occ.status !== "cancelled") await cancelOrRestoreAction({ occurrenceId: occ.id, action: "cancel", reason: change.reason });
+        } else {
+          if (occ.status === "cancelled") await cancelOrRestoreAction({ occurrenceId: occ.id, action: "restore" });
+          if (change.status !== (attMap.get(occ.id) ?? "unmarked")) await markAttendanceAction({ occurrenceId: occ.id, status: change.status, previousStatus: attMap.get(occ.id) ?? "unmarked" });
+        }
+      }
+      await syncNow({ fresh: true });
+      dismissUndo();
+    });
+    if (success) { setEditingDate(null); setDraft({}); }
   }
 
   if (!activeSemester) {
@@ -543,18 +579,19 @@ export default function SchedulePage() {
       <Card>
         <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between border-b border-slate-100 pb-4 dark:border-slate-800">
           <div>
-            <CardTitle>
-              Schedule for {formatReadableDate(selectedDate)}
-            </CardTitle>
+            <div className="flex items-center gap-2">
+              <CardTitle>Schedule for {formatReadableDate(selectedDate)}</CardTitle>
+              {readOnly && <Button size="sm" variant="ghost" aria-label="Edit attendance" onClick={() => { setDraft({}); setEditingDate(selectedDate); }}><Pencil className="h-4 w-4" /></Button>}
+            </div>
 
             <p className="mt-0.5 text-xs text-slate-500">
-              Attendance unlocks automatically once a class ends.
+              {readOnly ? "Attendance completed. Tap edit to make changes." : editing ? "Review changes and save when finished." : "Attendance unlocks automatically once a class ends."}
             </p>
           </div>
 
           {/* Bulk attendance actions */}
 
-          {endedEligibleOnDate.length > 0 && (
+          {endedEligibleOnDate.length > 0 && !readOnly && !editing && (
             <div className="flex flex-wrap items-center gap-2">
               <Button
                 type="button"
@@ -638,7 +675,7 @@ export default function SchedulePage() {
             </div>
           ) : (
             <>
-              {endedEligibleOnDate.length > 0 &&
+              {!readOnly && !editing && endedEligibleOnDate.length > 0 &&
                 unmarkedEndedOnDate.length === 0 && (
                   <Alert variant="success">
                     All ended classes on{" "}
@@ -648,17 +685,18 @@ export default function SchedulePage() {
                 )}
 
               {dayOccurrences.map((occ) => {
-                const currentAtt =
-                  attMap.get(occ.id) ?? "unmarked";
+                const change = editing ? draft[occ.id] : undefined;
+                const currentAtt = change && change.status !== "cancelled" ? change.status : attMap.get(occ.id) ?? "unmarked";
+                const displayedOcc = change ? { ...occ, status: (change.status === "cancelled" ? "cancelled" : "scheduled") as DatedClassOccurrence["status"] } : occ;
 
                 const lifecycle = getOccurrenceLifecycle(
-                  occ,
+                  displayedOcc,
                   currentAtt,
                   now
                 );
 
                 const eligibility =
-                  canMarkAttendance(occ, now);
+                  canMarkAttendance(displayedOcc, now);
 
                 return (
                   <div
@@ -737,8 +775,8 @@ export default function SchedulePage() {
 
                     {/* Attendance controls */}
 
-                    <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-                      {occ.status === "scheduled" && (
+                    {!readOnly && <div className="flex shrink-0 flex-nowrap items-center gap-1 [&>button]:min-w-0 [&>button]:px-2 sm:[&>button]:px-2.5">
+                      {displayedOcc.status === "scheduled" && (
                         <>
                           <Button
                             type="button"
@@ -756,7 +794,7 @@ export default function SchedulePage() {
                             }
                           >
                             <Check className="h-3.5 w-3.5" />
-                            Present
+                            <span className="hidden min-[360px]:inline">Present</span>
                           </Button>
 
                           <Button
@@ -775,7 +813,7 @@ export default function SchedulePage() {
                             }
                           >
                             <X className="h-3.5 w-3.5" />
-                            Absent
+                            <span className="hidden min-[360px]:inline">Absent</span>
                           </Button>
 
                           {currentAtt !== "unmarked" && (
@@ -814,7 +852,7 @@ export default function SchedulePage() {
                         </>
                       )}
 
-                      {occ.status === "cancelled" && (
+                      {displayedOcc.status === "cancelled" && (
                         <Button
                           type="button"
                           size="sm"
@@ -828,12 +866,13 @@ export default function SchedulePage() {
                           Restore Class
                         </Button>
                       )}
-                    </div>
+                    </div>}
                   </div>
                 );
               })}
             </>
           )}
+          {editing && <div className="flex justify-end gap-2 border-t pt-3 dark:border-slate-800"><Button variant="outline" disabled={busy} onClick={() => { setDraft({}); setEditingDate(null); }}>Discard</Button><Button disabled={busy} onClick={() => void saveEdits()}>{busy ? "Saving..." : "Save Changes"}</Button></div>}
         </CardContent>
       </Card>
 

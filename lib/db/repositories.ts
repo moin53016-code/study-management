@@ -523,7 +523,7 @@ export async function saveTimetableVersion(
     if (scopedDay !== null && (!Number.isInteger(scopedDay) || scopedDay < 1 || scopedDay > 6 || input.slots.some(slot => slot.dayOfWeek !== scopedDay))) {
       throw new DomainError("Invalid selected day or class slots.", 400);
     }
-    const nextVersion = await tx.query(`SELECT MIN(effective_from) AS next_date FROM timetable_versions WHERE semester_id = $1 AND effective_from > $2`, [sem.id, input.effectiveFrom]);
+    const nextVersion = await tx.query(`SELECT MIN(effective_from)::text AS next_date FROM timetable_versions WHERE semester_id = $1 AND effective_from > $2`, [sem.id, input.effectiveFrom]);
     const nextDate = nextVersion.rows[0]?.next_date ?? null;
     const baseSlots = scopedDay === null ? [] : (await tx.query(`SELECT s.* FROM weekly_class_slots s WHERE s.timetable_version_id = (SELECT id FROM timetable_versions WHERE semester_id = $1 AND effective_from <= $2 ORDER BY effective_from DESC, version_number DESC LIMIT 1) AND s.day_of_week <> $3`, [sem.id, input.effectiveFrom, scopedDay])).rows.map(mapWeeklySlotRow);
 
@@ -548,8 +548,8 @@ export async function saveTimetableVersion(
          WHERE o.semester_id = $1
            AND o.user_id = $2
            AND o.class_date >= $3
-           AND ($4::int IS NULL OR EXTRACT(DOW FROM o.class_date)::int = $4)
-           AND ($5::date IS NULL OR o.class_date < $5::date)
+           AND ($4::int IS NULL OR EXTRACT(DOW FROM o.class_date::date)::int = $4)
+           AND ($5::text IS NULL OR o.class_date::date < $5::date)
            AND o.is_extra = FALSE
            AND o.status = 'scheduled'
            AND o.deleted_at IS NULL
@@ -590,8 +590,8 @@ export async function saveTimetableVersion(
          WHERE o.semester_id = $1
            AND o.user_id = $2
            AND o.class_date >= $3
-           AND ($4::int IS NULL OR EXTRACT(DOW FROM o.class_date)::int = $4)
-           AND ($5::date IS NULL OR o.class_date < $5::date)
+           AND ($4::int IS NULL OR EXTRACT(DOW FROM o.class_date::date)::int = $4)
+           AND ($5::text IS NULL OR o.class_date::date < $5::date)
            AND o.is_extra = FALSE
            AND o.status = 'scheduled'
            AND o.deleted_at IS NULL

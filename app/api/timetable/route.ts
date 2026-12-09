@@ -4,6 +4,7 @@ import {
   requireAuthenticatedUser,
 } from "@/lib/auth/require-user";
 import { getDb } from "@/lib/db/client";
+import { privateHeaders } from "@/lib/auth/account-binding";
 import {
   getTimetableState,
   saveTimetableVersion,
@@ -23,7 +24,7 @@ export async function GET(req: NextRequest) {
     }
     const db = getDb();
     const state = await getTimetableState(db, auth.userId, semesterId);
-    return NextResponse.json(state);
+    return NextResponse.json(state, { headers: privateHeaders(auth.userId) });
   } catch (err) {
     return handleApiError(err);
   }
@@ -36,7 +37,7 @@ export async function POST(req: NextRequest) {
     const warnings = analyzeTimetableSlots(parsed.slots);
     const db = getDb();
     const result = await saveTimetableVersion(db, auth.userId, parsed);
-    return NextResponse.json({ ...result, warnings }, { status: 201 });
+    return NextResponse.json({ ...result, warnings }, { status: 201, headers: privateHeaders(auth.userId) });
   } catch (err) {
     return handleApiError(err);
   }

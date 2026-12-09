@@ -545,13 +545,15 @@ export default function TimetablePage() {
         return;
       }
 
-      await syncNow({ fresh: true });
-
+      // The server transaction has committed. Close the editor immediately;
+      // refreshing the local snapshot must not keep the save dialog blocked.
       if (json.version?.id) {
         setSelectedVersionId(json.version.id);
       }
-
       setEditorOpen(false);
+      setReconciliationPreview(null);
+      setConfirmReconcile(false);
+      void syncNow({ fresh: true });
     } catch (error) {
       setEditorError(
         error instanceof Error

@@ -63,10 +63,13 @@ export const semesterSnapshotKey = (
   semesterId: string
 ) => `semesterSnapshot:${semesterId}`;
 
+export const TIMETABLE_CACHE_REVISION = "timetableCacheRevision";
+
 export async function hydrateOfflineSnapshot(
   userId: string,
   snapshot: BootstrapSnapshot,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  expectedTimetableRevision?: string
 ): Promise<boolean> {
   if (
     !snapshotBelongsToAccount(
@@ -127,6 +130,11 @@ export async function hydrateOfflineSnapshot(
     ],
     async () => {
       signal?.throwIfAborted();
+
+      if (expectedTimetableRevision !== undefined) {
+        const revision = String((await db.meta.get(TIMETABLE_CACHE_REVISION))?.value ?? "");
+        if (revision !== expectedTimetableRevision) return false;
+      }
 
       // Preserve optimistic local attendance changes
       // until pending mutations have synchronized.
@@ -987,6 +995,7 @@ async function runSyncCycleInternal(
 
   signal?.throwIfAborted();
 
+  const timetableRevision = String((await db.meta.get(TIMETABLE_CACHE_REVISION))?.value ?? "");
   const url = semesterId
     ? `/api/bootstrap?semesterId=${encodeURIComponent(
         semesterId
@@ -1048,7 +1057,8 @@ async function runSyncCycleInternal(
     await hydrateOfflineSnapshot(
       userId,
       snapshot,
-      signal
+      signal,
+      timetableRevision
     );
 
   if (!hydrated) {

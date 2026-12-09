@@ -135,6 +135,38 @@ export function getWeeklyAttendance(
   };
 }
 
+export interface AttendanceProgressPoint {
+  date: string;
+  present: number;
+  absent: number;
+  percentage: number;
+}
+
+/** Cumulative actual attendance, grouped by class date rather than forecast. */
+export function getAttendanceProgress(
+  occurrences: DatedClassOccurrence[],
+  records: Mark[],
+  now = new Date()
+): AttendanceProgressPoint[] {
+  const marks = new Map(records.map(record => [record.occurrenceId, record.status]));
+  const days = new Map<string, { present: number; absent: number }>();
+  for (const occ of occurrences) {
+    if (occ.deletedAt) continue;
+    const status = getOccurrenceLifecycle(occ, marks.get(occ.id) ?? "unmarked", now);
+    if (status !== "present" && status !== "absent") continue;
+    const counts = days.get(occ.classDate) ?? { present: 0, absent: 0 };
+    counts[status]++;
+    days.set(occ.classDate, counts);
+  }
+  let present = 0;
+  let absent = 0;
+  return [...days.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([date, counts]) => {
+    present += counts.present;
+    absent += counts.absent;
+    return { date, present, absent, percentage: 100 * present / (present + absent) };
+  });
+}
+
 export interface FutureScheduleInput {
   semester: Semester;
   versions: TimetableVersion[];

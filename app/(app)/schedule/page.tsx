@@ -692,11 +692,11 @@ export default function SchedulePage() {
                 return (
                   <div
                     key={occ.id}
-                    className="flex flex-col gap-3 rounded-xl border border-slate-200 p-3.5 sm:flex-row sm:items-center sm:justify-between dark:border-slate-800"
+                    className="flex flex-col gap-2.5 rounded-xl border border-slate-200 p-3 dark:border-slate-800"
                   >
                     {/* Class details */}
 
-                    <div className="flex min-w-0 items-start gap-3">
+                    <div className="flex min-w-0 items-center gap-2 sm:gap-3">
                       <div
                         className="mt-1 h-9 w-1.5 shrink-0 rounded-full"
                         style={{
@@ -704,13 +704,12 @@ export default function SchedulePage() {
                         }}
                       />
 
-                      <div className="min-w-0 space-y-1">
+                      <div className="min-w-0 flex-1 space-y-1">
                         <div className="flex flex-wrap items-center gap-2">
                           <p className="text-sm font-semibold break-words">
                             {occ.subjectNameSnapshot}
                           </p>
 
-                          <LifecycleBadge lifecycle={lifecycle} />
 
                           {occ.isExtra && (
                             <span className="rounded-md bg-indigo-50 px-2 py-0.5 text-[11px] font-medium text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300">
@@ -762,11 +761,12 @@ export default function SchedulePage() {
                             </p>
                           )}
                       </div>
+                      <div className="ml-auto shrink-0 self-center whitespace-nowrap"><LifecycleBadge lifecycle={lifecycle} /></div>
                     </div>
 
                     {/* Attendance controls */}
 
-                    {!readOnly && <div className="flex shrink-0 flex-nowrap items-center gap-1 [&>button]:min-w-0 [&>button]:px-2 sm:[&>button]:px-2.5">
+                    {!readOnly && <div className="flex min-w-0 flex-nowrap items-center justify-end gap-1 [&>button]:min-w-0 [&>button]:px-2 sm:[&>button]:px-2.5">
                       {displayedOcc.status === "scheduled" && (
                         <>
                           <Button

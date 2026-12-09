@@ -68,8 +68,16 @@ export const saveTimetableSchema = z.object({
   semesterId: z.string().uuid(),
   effectiveFrom: dateStringSchema,
   label: z.string().trim().max(100).optional(),
-  slots: z.array(weeklySlotInputSchema).min(1, "Add at least one class slot"),
+  dayOfWeek: z.number().int().min(1).max(6).optional(),
+  slots: z.array(weeklySlotInputSchema),
   confirmHistoricalReconciliation: z.boolean().default(false),
+}).superRefine((value, ctx) => {
+  if (value.dayOfWeek === undefined && value.slots.length === 0) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["slots"], message: "Add at least one class slot" });
+  }
+  if (value.dayOfWeek !== undefined && value.slots.some(slot => slot.dayOfWeek !== value.dayOfWeek)) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["slots"], message: "All slots must belong to the selected day" });
+  }
 });
 
 export const attendanceMarkSchema = z.object({

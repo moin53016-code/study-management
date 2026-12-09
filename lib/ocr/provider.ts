@@ -104,6 +104,7 @@ export function normalizeOcrTime(value: unknown): unknown {
 
 const extractionEnvelopeSchema = z.object({
   matchedCourseLabel: z.string().nullable(),
+  dayCoverage: z.array(z.object({ dayOfWeek: z.number().int().min(1).max(6), matchedCourseLabel: z.string().nullable(), status: z.enum(["read", "empty", "uncertain", "missing"]), classCount: z.number().int().min(0).max(500) })).max(6).optional(),
   slots: z.array(z.unknown()).max(500),
 });
 
@@ -158,6 +159,7 @@ Thursday=4, Friday=5, Saturday=6.
 
 Read every available day, including Saturday.
 Do not stop after the first daily table.
+Return dayCoverage for all six days, with the actual observed course header for each day. Use read for a fully legible matching column with classes, empty only for a visibly empty matching column, uncertain for partial or unreadable data, and missing if the day or header cannot be located. Count the extracted classes for each day after combining continuous practical sessions. Never classify a missing or unreadable column as empty.
 
 TIME CONVERSION:
 
@@ -212,6 +214,7 @@ Return only valid JSON matching this structure:
 
 {
   "matchedCourseLabel": "actual observed course header",
+  "dayCoverage": [{"dayOfWeek": 1, "matchedCourseLabel": "actual observed course header", "status": "read", "classCount": 1}],
   "slots": [
     {
       "sourceCourseLabel": "actual observed course header",
@@ -239,6 +242,19 @@ const GEMINI_RESPONSE_SCHEMA = {
     matchedCourseLabel: {
       type: "STRING",
       nullable: true,
+    },
+    dayCoverage: {
+      type: "ARRAY",
+      items: {
+        type: "OBJECT",
+        properties: {
+          dayOfWeek: { type: "INTEGER", minimum: 1, maximum: 6 },
+          matchedCourseLabel: { type: "STRING", nullable: true },
+          status: { type: "STRING", enum: ["read", "empty", "uncertain", "missing"] },
+          classCount: { type: "INTEGER", minimum: 0 }
+        },
+        required: ["dayOfWeek", "matchedCourseLabel", "status", "classCount"]
+      }
     },
     slots: {
       type: "ARRAY",
@@ -296,7 +312,7 @@ const GEMINI_RESPONSE_SCHEMA = {
       },
     },
   },
-  required: ["matchedCourseLabel", "slots"],
+  required: ["matchedCourseLabel", "dayCoverage", "slots"],
 };
 
 interface ProviderRequest {
@@ -648,7 +664,8 @@ function readableText(
 
 export function parseCourseExtraction(
   rawText: string,
-  requestedCourse: string
+  requestedCourse: string,
+  requireFullWeek = false
 ): {
   slots: OcrSlot[];
   discardedCount: number;
@@ -709,6 +726,21 @@ export function parseCourseExtraction(
       "OCR_COURSE_NOT_FOUND",
       422
     );
+  }
+
+  if (requireFullWeek) {
+    const coverage = envelope.data.dayCoverage ?? [];
+    const missing = [1, 2, 3, 4, 5, 6].filter(day => {
+      const matches = coverage.filter(item => item.dayOfWeek === day);
+      const entry = matches[0];
+      if (matches.length !== 1 || !entry?.matchedCourseLabel || normalizeCourseLabel(entry.matchedCourseLabel) !== target) return true;
+      const actualCount = envelope.data.slots.filter(raw => typeof raw === "object" && raw !== null && (raw as Record<string, unknown>).dayOfWeek === day && typeof (raw as Record<string, unknown>).sourceCourseLabel === "string" && normalizeCourseLabel((raw as Record<string, unknown>).sourceCourseLabel as string) === target).length;
+      return !["read", "empty"].includes(entry.status) || entry.classCount !== actualCount || (entry.status === "empty" ? actualCount !== 0 : actualCount === 0);
+    });
+    if (missing.length) {
+      const names = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+      throw new OcrProviderError(`Could not verify ${target} for ${missing.map(day => names[day]).join(", ")}. Upload a clear full-week timetable. Your existing timetable has not changed.`, "OCR_INCOMPLETE_WEEK", 422);
+    }
   }
 
   let discardedCount = 0;
@@ -956,7 +988,8 @@ export async function extractTimetableFromImage(
     rejectedSlots,
   } = parseCourseExtraction(
     rawText,
-    courseLabel
+    courseLabel,
+    true
   );
 
   const batchesDetected = Array.from(

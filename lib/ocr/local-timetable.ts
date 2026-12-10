@@ -1,7 +1,7 @@
 import type { OcrExtractionResponse, OcrSlot } from "./provider";
 
 const DAYS = ["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY"];
-const normalize = (s: string) => s.normalize("NFKC").toUpperCase().replace(/[‐-—−]/g, "-").replace(/\s*-\s*/g, "-").trim();
+const normalize = (s: string) => s.normalize("NFKC").toUpperCase().replace(/[‐-—−]/g, "-").replace(/\s+/g, " ").replace(/\s*-\s*/g, "-").trim();
 type Word = { text: string; x: number; y: number; w: number; h: number; confidence: number };
 
 function words(tsv: string): Word[] {
@@ -129,7 +129,9 @@ export async function extractLocalTimetable(file: File, course: string, progress
       return { text: data.text.trim(), confidence: data.confidence, words: words(data.tsv ?? "").map(v => ({...v, x: x + (v.x-6)/zoom, y: y+(v.y-6)/zoom, w:v.w/zoom,h:v.h/zoom})) };
     }
     if (grids && grids.length !== 6) return fail("Select all six daily tables.");
-    const overview = grids ? null : await read(0, 0, w, h, PSM.SPARSE_TEXT);
+    // Day headings are centered on this college format. Limit overview OCR
+    // to the heading strip; subject extraction uses only verified cells.
+    const overview = grids ? null : await read(Math.floor(w*0.35), 0, Math.floor(w*0.30), h, PSM.SPARSE_TEXT);
     const headings = overview ? DAYS.map(day => {
       const hits = overview.words.filter(v => normalize(v.text) === day && v.confidence >= 70);
       if (hits.length !== 1) return fail();
@@ -140,6 +142,7 @@ export async function extractLocalTimetable(file: File, course: string, progress
     for (let d = 0; d < 6; d++) {
       progress?.("Reading " + DAYS[d] + " locally...");
       if (grids) {
+        if (d > 0 && Math.min(grids[d][0].y,grids[d][1].y) < Math.min(grids[d-1][3].y,grids[d-1][2].y)) return fail("Daily table outlines overlap or are out of order.");
         canvas = rectify(original, grids[d]);
         w=canvas.width; h=canvas.height;
         const pixels=canvas.getContext("2d")!.getImageData(0,0,w,h).data;
@@ -171,6 +174,10 @@ export async function extractLocalTimetable(file: File, course: string, progress
       if (matches.length !== 1 || matches[0] === 0) return fail(DAYS[d] + ": exact course header " + course + " could not be verified. Check the table outline or use a clearer image.");
       const col = matches[0];
       const pad = 3;
+      // Independently re-read the isolated header. Never rely on the index
+      // or a substring match from the full header OCR.
+      const exactHeader = await read(vertical[col]+pad,a+pad,vertical[col+1]-vertical[col]-2*pad,b-a-2*pad,PSM.SINGLE_LINE);
+      if (normalize(exactHeader.text) !== normalize(course) || exactHeader.confidence < 70) return fail(DAYS[d] + ": selected course header could not be confirmed.");
       let previous: number | null = null;
       for (let i = 1; i < horizontal.length-1; i++) {
         const y = horizontal[i], end = horizontal[i+1];
@@ -186,7 +193,11 @@ export async function extractLocalTimetable(file: File, course: string, progress
           return n/(end-y-2*pad) >= 0.7;
         };
         if (!boundary(vertical[col]) || !boundary(vertical[col+1])) {
-          const row = await read(vertical[1]+pad,y+pad,vertical[vertical.length-1]-vertical[1]-2*pad,end-y-2*pad,PSM.SINGLE_LINE);
+          // Only a genuinely merged row may be treated as recess.
+          if (vertical.slice(2,-1).some(boundary)) return fail(DAYS[d] + ": uncertain column boundaries at " + hhmm(start));
+          const left = Math.floor(vertical[1] + (vertical[vertical.length-1]-vertical[1])*0.25);
+          const width = Math.floor((vertical[vertical.length-1]-vertical[1])*0.50);
+          const row = await read(left,y+pad,width,end-y-2*pad,PSM.SINGLE_LINE);
           if (!/^(RECESS|LUNCH|BREAK)$/i.test(row.text.trim()) || row.confidence < 75) return fail();
           continue;
         }

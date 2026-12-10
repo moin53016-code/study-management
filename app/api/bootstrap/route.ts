@@ -5,7 +5,7 @@ import {
   requireExpectedAccount,
 } from "@/lib/auth/require-user";
 import { privateHeaders } from "@/lib/auth/account-binding";
-import { syncOfficialSemester } from "@/lib/admin/student-sync";
+import { syncOfficialSemester, activatePendingOfficial } from "@/lib/admin/student-sync";
 import { getDb } from "@/lib/db/client";
 import {
   ensureProfile,
@@ -30,6 +30,7 @@ export async function GET(req: NextRequest) {
       initialOnboardingStep: "profile",
     });
 
+    await activatePendingOfficial(db,auth.userId).catch(()=>{});
     const semesters = await listSemesters(
       db,
       auth.userId

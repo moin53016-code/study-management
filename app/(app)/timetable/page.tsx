@@ -656,12 +656,22 @@ export default function TimetablePage() {
       if (cacheDb && globalThis.crypto?.subtle) {
         try {
           const hash = await crypto.subtle.digest("SHA-256", await selectedFile.arrayBuffer());
-          cacheKey = JSON.stringify(["local-ocr-v5", targetCourse.trim().toUpperCase(), Array.from(new Uint8Array(hash)), grids ?? null, selectedColumns ?? null]);
+          cacheKey = JSON.stringify(["local-ocr-v6", targetCourse.trim().toUpperCase(), Array.from(new Uint8Array(hash)), grids ?? null, selectedColumns ?? null]);
           const entry = (await cacheDb.meta.get("localTimetableOcr"))?.value as { key: string; result: OcrExtractionResponse } | undefined;
           if (entry?.key === cacheKey && entry.result?.provider === "local" && Array.isArray(entry.result.slots)) cached = entry.result;
         } catch { /* Cache unavailable: scan normally. */ }
       }
       const json = cached ?? await extractLocalTimetable(selectedFile, targetCourse, setImportMessage, grids, selectedColumns);
+      const normalizedTarget = targetCourse.normalize("NFKC").toUpperCase().replace(/[‐-—−]/g, "-").replace(/\s+/g, " ").replace(/\s*-\s*/g, "-").trim();
+      if (json.provider !== "local" || json.courseLabel !== normalizedTarget ||
+          !Array.isArray(json.slots) || json.dayCoverage?.length !== 6 ||
+          !DAYS.every(day => {
+            const entries = json.dayCoverage!.filter(entry => entry.dayOfWeek === day.value);
+            return entries.length === 1 && entries[0].matchedCourseLabel === normalizedTarget &&
+              entries[0].classCount === json.slots.filter(slot => slot.dayOfWeek === day.value).length;
+          }) || json.slots.some(slot => !isTeachingDay(slot.dayOfWeek))) {
+        throw new Error("Could not verify all six daily course columns. Your existing timetable has not changed.");
+      }
       if (!cached && cacheDb && cacheKey) {
         try { await cacheDb.meta.put({ key: "localTimetableOcr", value: { key: cacheKey, result: json } }); }
         catch { /* Extraction remains usable without cache. */ }

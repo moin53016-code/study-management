@@ -182,7 +182,11 @@ system restrictions and browser permissions.
 
 ## Optional Integrations
 
-Timetable OCR runs locally in the browser using Tesseract.js. No AI API key or image upload is required. The OCR engine and language assets may need an internet connection on first use. If automatic grid detection fails, outline the six daily tables and select the exact course header for each day. Review all extracted classes before saving.
+Timetable OCR (images up to 20 MB selected; larger than 3 MB are compressed in the browser before upload; images are sent to the configured provider and are not stored in the application database):
+
+- none
+- gemini
+- openai
 
 Holiday suggestions:
 

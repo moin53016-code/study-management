@@ -78,9 +78,7 @@ export async function GET() {
           process.env.SCHEDULER_SECRET
         ),
 
-        ocrProvider:
-          process.env.TIMETABLE_OCR_PROVIDER ??
-          "none",
+        ocrProvider: "local",
 
         holidayProvider:
           process.env.HOLIDAY_PROVIDER ??

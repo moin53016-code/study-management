@@ -626,28 +626,24 @@ export default function TimetablePage() {
     setExtracting(true);
 
     try {
-      const formData = new FormData();
-
-      formData.append("image", selectedFile);
-      formData.append("courseLabel", targetCourse);
-
-      const res = await accountFetch(
-        "/api/timetable/import-image",
-        {
-          method: "POST",
-          body: formData,
+      // Local OCR runs in the browser; no image upload or AI quota is used
+      // unless the complete daily grid cannot be verified.
+      let json;
+      try {
+        const { extractLocalTimetable } = await import("@/lib/ocr/local-timetable");
+        json = await extractLocalTimetable(selectedFile, targetCourse, setImportMessage);
+      } catch {
+        setImportMessage("Local OCR could not verify every day. Trying AI extraction...");
+        const formData = new FormData();
+        formData.append("image", selectedFile);
+        formData.append("courseLabel", targetCourse);
+        const res = await accountFetch("/api/timetable/import-image", { method: "POST", body: formData });
+        json = await res.json();
+        if (!res.ok) {
+          setImportMessage("");
+          setImportError(json.message ?? json.error ?? "Timetable extraction failed.");
+          return;
         }
-      );
-
-      const json = await res.json();
-
-      if (!res.ok) {
-        setImportError(
-          json.message ??
-            json.error ??
-            "Timetable extraction failed."
-        );
-        return;
       }
 
       if (
@@ -730,7 +726,7 @@ export default function TimetablePage() {
       setRejectedSlots(rejected);
 
       setImportMessage(
-        `Extracted ${mapped.length} valid classes for ${json.courseLabel}.` +
+        `Extracted ${mapped.length} classes for ${json.courseLabel} using ${json.provider === "local" ? "local OCR (no AI quota)" : "AI OCR"}.` +
           (discarded > 0
             ? ` Excluded ${discarded} duplicate or non-matching entries.`
             : "") +
@@ -1432,8 +1428,8 @@ export default function TimetablePage() {
 
           <DialogDescription>
             Upload a college timetable and extract your course
-            schedule. Images are sent to the configured AI provider
-            and extraction may consume API quota.
+            schedule. Local OCR is tried first. If the grid cannot be verified,
+            the image is sent to the configured AI provider and may consume API quota.
           </DialogDescription>
 
           <div className="mt-4 space-y-4">
@@ -1578,7 +1574,7 @@ export default function TimetablePage() {
                 role="status"
                 className="text-xs text-slate-500 dark:text-slate-400"
               >
-                Reading your course column and validating class timings...
+                Reading each daily course column and validating class timings...
               </p>
             )}
 

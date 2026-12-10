@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { createHash } from "node:crypto";
 
 import {
   handleApiError,
@@ -11,6 +12,7 @@ import {
   courseLabelSchema,
   extractTimetableFromImage,
   OcrProviderError,
+  type OcrExtractionResponse,
 } from "@/lib/ocr/provider";
 
 export const dynamic = "force-dynamic";
@@ -24,6 +26,11 @@ const SUPPORTED_IMAGE_TYPES = new Set([
   "image/jpeg",
   "image/webp",
 ]);
+
+// Bounded, account-scoped warm-instance cache; never cache failed extractions.
+const cache = new Map<string, { expires: number; result: OcrExtractionResponse }>();
+const inFlight = new Map<string, Promise<OcrExtractionResponse>>();
+const CACHE_TTL = 30 * 60 * 1000;
 
 export async function POST(req: NextRequest) {
   try {
@@ -110,11 +117,32 @@ export async function POST(req: NextRequest) {
     const base64Image = Buffer.from(arrayBuffer)
       .toString("base64");
 
-    const result = await extractTimetableFromImage({
-      base64Image,
-      mimeType: file.type,
-      courseLabel: courseResult.data,
-    });
+    const key = createHash("sha256").update(JSON.stringify([auth.userId, courseResult.data, file.type, "ocr-v1"])).update(Buffer.from(arrayBuffer)).digest("hex");
+    const now = Date.now();
+    for (const [id, entry] of cache) if (entry.expires <= now) cache.delete(id);
+    const cached = cache.get(key);
+    let result: OcrExtractionResponse;
+    if (cached) {
+      result = cached.result;
+    } else {
+      let task = inFlight.get(key);
+      if (!task) {
+        task = extractTimetableFromImage({ base64Image, mimeType: file.type, courseLabel: courseResult.data });
+        inFlight.set(key, task);
+      }
+      try {
+        result = await task;
+        if (result.configured && result.slots.length && !result.invalidCount && !result.discardedCount && !result.slots.some(slot => slot.uncertain)) {
+          if (cache.size >= 32) {
+            const oldest = cache.keys().next().value;
+            if (oldest !== undefined) cache.delete(oldest);
+          }
+          cache.set(key, { expires: Date.now() + CACHE_TTL, result });
+        }
+      } finally {
+        if (inFlight.get(key) === task) inFlight.delete(key);
+      }
+    }
 
     if (!result.configured) {
       return NextResponse.json(result, {

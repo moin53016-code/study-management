@@ -642,11 +642,11 @@ export default function TimetablePage() {
     setExtracting(true);
 
     try {
-      const { extractLocalTimetable } = await import("@/lib/ocr/local-timetable");
+      const { extractLocalTimetable, gridColumnPosition } = await import("@/lib/ocr/local-timetable");
       const grids = manualGrid ? DAYS.map((_, i) => gridPoints.slice(i*5, i*5+4) as DailyGrid) : undefined;
       const selectedColumns = grids?.map((g,i) => {
         const header = gridPoints[i*5+4];
-        return (header.x-g[0].x)/(g[1].x-g[0].x);
+        return gridColumnPosition(g, header);
       });
       // Cache one completed local extraction per account. Cached results
       // still require the same manual review; never cache a failed scan.
@@ -656,7 +656,7 @@ export default function TimetablePage() {
       if (cacheDb && globalThis.crypto?.subtle) {
         try {
           const hash = await crypto.subtle.digest("SHA-256", await selectedFile.arrayBuffer());
-          cacheKey = JSON.stringify(["local-ocr-v4", targetCourse.trim().toUpperCase(), Array.from(new Uint8Array(hash)), grids ?? null, selectedColumns ?? null]);
+          cacheKey = JSON.stringify(["local-ocr-v5", targetCourse.trim().toUpperCase(), Array.from(new Uint8Array(hash)), grids ?? null, selectedColumns ?? null]);
           const entry = (await cacheDb.meta.get("localTimetableOcr"))?.value as { key: string; result: OcrExtractionResponse } | undefined;
           if (entry?.key === cacheKey && entry.result?.provider === "local" && Array.isArray(entry.result.slots)) cached = entry.result;
         } catch { /* Cache unavailable: scan normally. */ }

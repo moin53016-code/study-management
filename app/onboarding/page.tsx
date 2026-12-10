@@ -188,14 +188,10 @@ function AcademicOnboardingForm({
     return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
   });
 
-  const [semName, setSemName] = React.useState(
-    activeSemester?.name ?? "Fall / Winter Semester"
-  );
-
-  const [semStartDate, setSemStartDate] = React.useState(
-    () => activeSemester?.startDate ?? getTodayDateString(timezone)
-  );
-
+  const [academicDepartment,setAcademicDepartment]=React.useState("");
+  const [academicCourse,setAcademicCourse]=React.useState("");
+  const [academicSemester,setAcademicSemester]=React.useState(4);
+  const [academicBatch,setAcademicBatch]=React.useState("A");
   const [targetPercent, setTargetPercent] = React.useState(
     activeSemester?.targetPercent ??
       profile?.defaultTargetPercent ??
@@ -276,7 +272,7 @@ function AcademicOnboardingForm({
         {
           displayName: displayName.trim(),
           college: college.trim(),
-          course: course.trim(),
+          course: course.trim().toUpperCase(),
           batchSection: batchSection.trim() || null,
           timezone: timezone.trim(),
           defaultTargetPercent: targetPercent,
@@ -315,8 +311,7 @@ function AcademicOnboardingForm({
           "/api/semesters",
           "POST",
           {
-            name: semName.trim(),
-            startDate: semStartDate,
+            department:academicDepartment,course:academicCourse,semester:academicSemester,batch:academicBatch,
             timezone: timezone.trim(),
             weeklyOffDays: Array.from(
               new Set([DEFAULT_OFF_DAY, ...weeklyOffDays])
@@ -507,7 +502,7 @@ function AcademicOnboardingForm({
                         required
                         maxLength={120}
                         value={course}
-                        onChange={(event) => setCourse(event.target.value)}
+                        onChange={(event) => setCourse(event.target.value.toUpperCase())}
                         placeholder="BCA"
                       />
                     </div>
@@ -597,35 +592,12 @@ function AcademicOnboardingForm({
                     </Alert>
                   ) : (
                     <>
-                      <div>
-                        <FieldLabel htmlFor="onb-sem-name">
-                          Semester name
-                        </FieldLabel>
-                        <Input
-                          id="onb-sem-name"
-                          required
-                          maxLength={80}
-                          value={semName}
-                          onChange={(event) => setSemName(event.target.value)}
-                          placeholder="Semester 4"
-                        />
-                      </div>
-
-                      <div>
-                        <FieldLabel htmlFor="onb-sem-start">
-                          Semester start date
-                        </FieldLabel>
-                        <Input
-                          id="onb-sem-start"
-                          type="date"
-                          required
-                          value={semStartDate}
-                          onChange={(event) => setSemStartDate(event.target.value)}
-                        />
-                        <p className="mt-1.5 text-xs text-slate-400 dark:text-slate-500">
-                          Past start dates are allowed.
-                        </p>
-                      </div>
+<div className="grid gap-3 sm:grid-cols-2">
+<label>Department (short name)<Input required placeholder="e.g. IT" value={academicDepartment} onChange={e=>setAcademicDepartment(e.target.value.toUpperCase())}/></label>
+<label>Course (short name)<Input required placeholder="e.g. BCA" value={academicCourse} onChange={e=>setAcademicCourse(e.target.value.toUpperCase())}/></label>
+<label>Semester<select className="w-full rounded border bg-transparent p-2" value={academicSemester} onChange={e=>setAcademicSemester(Number(e.target.value))}>{Array.from({length:8},(_,i)=><option key={i} value={i+1}>{i+1}</option>)}</select></label>
+<label>Batch<select className="w-full rounded border bg-transparent p-2" value={academicBatch} onChange={e=>setAcademicBatch(e.target.value)}><option>A</option><option>B</option></select></label>
+</div><p className="text-sm">Semester start date and timetable are supplied by the administrator.</p>
 
                       <div className="grid gap-4 sm:grid-cols-2">
                         <div>

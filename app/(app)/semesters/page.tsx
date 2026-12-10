@@ -72,11 +72,11 @@ export default function SemestersPage() {
   } = useAppData();
 
   const [createOpen, setCreateOpen] = React.useState(false);
-  const [name, setName] = React.useState("");
+  const [academicDepartment,setAcademicDepartment]=React.useState("");
+  const [academicCourse,setAcademicCourse]=React.useState("");
+  const [academicSemester,setAcademicSemester]=React.useState(4);
+  const [academicBatch,setAcademicBatch]=React.useState("A");
 
-  const [startDate, setStartDate] = React.useState(() =>
-    getTodayDateString(profile?.timezone ?? "UTC")
-  );
 
   const [timezone, setTimezone] = React.useState(
     profile?.timezone ?? "UTC"
@@ -148,8 +148,7 @@ export default function SemestersPage() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          name,
-          startDate,
+          department:academicDepartment,course:academicCourse,semester:academicSemester,batch:academicBatch,
           timezone,
           weeklyOffDays: Array.from(
             new Set([DEFAULT_OFF_DAY, ...weeklyOffDays])
@@ -167,7 +166,7 @@ export default function SemestersPage() {
 
       await syncNow();
       setCreateOpen(false);
-      setName("");
+      setAcademicDepartment("");setAcademicCourse("");
     } catch (err) {
       setFormError(
         err instanceof Error
@@ -711,7 +710,7 @@ export default function SemestersPage() {
         <DialogContent>
           <DialogTitle>Start New Semester</DialogTitle>
           <DialogDescription>
-            Past start dates are allowed. The semester remains active
+            The administrator supplies the start date. The semester remains active
             until you end it.
           </DialogDescription>
 
@@ -720,35 +719,13 @@ export default function SemestersPage() {
             className="mt-4 space-y-3.5"
           >
             <fieldset disabled={busy} className="space-y-3.5">
-              <div>
-                <FieldLabel htmlFor="sem-name">
-                  Semester name
-                </FieldLabel>
-                <Input
-                  id="sem-name"
-                  required
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder="Semester 6"
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <FieldLabel htmlFor="sem-start">
-                    Start date
-                  </FieldLabel>
-                  <Input
-                    id="sem-start"
-                    type="date"
-                    required
-                    value={startDate}
-                    onChange={(e) => setStartDate(e.target.value)}
-                  />
-                </div>
-
-                <div>
-                  <FieldLabel htmlFor="sem-target">
+<div className="grid gap-3 sm:grid-cols-2">
+<label>Department (short name)<Input required placeholder="e.g. IT" value={academicDepartment} onChange={e=>setAcademicDepartment(e.target.value.toUpperCase())}/></label>
+<label>Course (short name)<Input required placeholder="e.g. BCA" value={academicCourse} onChange={e=>setAcademicCourse(e.target.value.toUpperCase())}/></label>
+<label>Semester<select className="w-full rounded border bg-transparent p-2" value={academicSemester} onChange={e=>setAcademicSemester(Number(e.target.value))}>{Array.from({length:8},(_,i)=><option key={i} value={i+1}>{i+1}</option>)}</select></label>
+<label>Batch<select className="w-full rounded border bg-transparent p-2" value={academicBatch} onChange={e=>setAcademicBatch(e.target.value)}><option>A</option><option>B</option></select></label>
+</div><p className="text-sm">Semester start date and timetable are supplied by the administrator.</p>
+<div className="grid grid-cols-2 gap-3"><div><FieldLabel htmlFor="sem-target">
                     Target (%)
                   </FieldLabel>
                   <Input

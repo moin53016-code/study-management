@@ -5,6 +5,7 @@ import {
   requireExpectedAccount,
 } from "@/lib/auth/require-user";
 import { privateHeaders } from "@/lib/auth/account-binding";
+import { syncOfficialSemester } from "@/lib/admin/student-sync";
 import { getDb } from "@/lib/db/client";
 import {
   ensureProfile,
@@ -47,6 +48,8 @@ export async function GET(req: NextRequest) {
         (s) => s.status === "active"
       ) ??
       null;
+
+    if(targetSemester?.status==="active") await syncOfficialSemester(db,auth.userId,targetSemester.id).catch(()=>{});
 
     const activeSemesterBundle = targetSemester
       ? await getSemesterBundle(

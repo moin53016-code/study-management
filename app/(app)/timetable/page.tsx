@@ -52,17 +52,41 @@ import {
   getTodayDateString,
 } from "@/lib/dates/timezone";
 
-import type { OcrExtractionResponse, RejectedOcrSlot } from "@/lib/ocr/provider";
-import type { DailyGrid, GridPoint } from "@/lib/ocr/local-timetable";
+import type { RejectedOcrSlot } from "@/lib/ocr/provider";
 
-const MAX_TIMETABLE_IMAGE_BYTES = 20 * 1024 * 1024;
-const TIMETABLE_IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
+const MAX_SELECTED_IMAGE_BYTES = 20 * 1024 * 1024;
+const MAX_REQUEST_IMAGE_BYTES = 3 * 1024 * 1024;
 
-function validateTimetableImage(file: File): string | null {
-  if (!TIMETABLE_IMAGE_TYPES.has(file.type)) return "Choose a PNG, JPEG or WEBP image.";
-  if (file.size === 0) return "The selected image is empty.";
-  if (file.size > MAX_TIMETABLE_IMAGE_BYTES) return "Image must be 20 MB or smaller.";
-  return null;
+async function prepareAiImage(file: File): Promise<File> {
+  if (!["image/png", "image/jpeg", "image/webp"].includes(file.type)) {
+    throw new Error("Choose a PNG, JPEG or WEBP image.");
+  }
+  if (!file.size || file.size > MAX_SELECTED_IMAGE_BYTES) {
+    throw new Error("Choose a non-empty image up to 20 MB.");
+  }
+  if (file.size <= MAX_REQUEST_IMAGE_BYTES) return file;
+  const bitmap = await createImageBitmap(file);
+  const canvas = document.createElement("canvas");
+  try {
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("Could not prepare image.");
+    const initialScale = Math.min(1, 4200 / Math.max(bitmap.width, bitmap.height), Math.sqrt(8_000_000 / (bitmap.width * bitmap.height)));
+    for (const factor of [1, 0.85, 0.7, 0.55]) {
+      canvas.width = Math.max(1, Math.floor(bitmap.width * initialScale * factor));
+      canvas.height = Math.max(1, Math.floor(bitmap.height * initialScale * factor));
+      ctx.fillStyle = "#fff";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      for (const quality of [0.92, 0.82, 0.72]) {
+        const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, "image/jpeg", quality));
+        if (blob && blob.size <= MAX_REQUEST_IMAGE_BYTES) return new File([blob], "timetable.jpg", { type: "image/jpeg" });
+      }
+    }
+    throw new Error("Could not compress the image below 3 MB. Try cropping the photo.");
+  } finally {
+    bitmap.close();
+    canvas.width = canvas.height = 0;
+  }
 }
 
 const DAYS = [
@@ -233,8 +257,6 @@ export default function TimetablePage() {
   const [selectedFile, setSelectedFile] =
     React.useState<File | null>(null);
 
-  const [manualGrid, setManualGrid] = React.useState(false);
-  const [gridPoints, setGridPoints] = React.useState<GridPoint[]>([]);
   const [courseLabel, setCourseLabel] = React.useState("");
 
   const [importedCourseLabel, setImportedCourseLabel] =
@@ -377,8 +399,6 @@ export default function TimetablePage() {
 
     clearExtractionResults();
     setSelectedFile(null);
-    setManualGrid(false);
-    setGridPoints([]);
     setPreviewUrl(null);
 
     setCourseLabel(
@@ -393,8 +413,6 @@ export default function TimetablePage() {
 
     setImportOpen(false);
     setSelectedFile(null);
-    setManualGrid(false);
-    setGridPoints([]);
     setPreviewUrl(null);
     clearExtractionResults();
   }
@@ -626,14 +644,15 @@ export default function TimetablePage() {
       return;
     }
 
-    if (manualGrid && gridPoints.length !== 30) {
-      setImportError("Outline all six daily tables first.");
+    if (!isOnline) {
+      setImportError(
+        "Connect to the internet to extract your timetable."
+      );
       return;
     }
 
-    const imageError = validateTimetableImage(selectedFile);
-    if (imageError) {
-      setImportError(imageError);
+    if (selectedFile.size > MAX_SELECTED_IMAGE_BYTES) {
+      setImportError("Image must be 20 MB or smaller.");
       return;
     }
 
@@ -642,39 +661,28 @@ export default function TimetablePage() {
     setExtracting(true);
 
     try {
-      const { extractLocalTimetable, gridColumnPosition } = await import("@/lib/ocr/local-timetable");
-      const grids = manualGrid ? DAYS.map((_, i) => gridPoints.slice(i*5, i*5+4) as DailyGrid) : undefined;
-      const selectedColumns = grids?.map((g,i) => {
-        const header = gridPoints[i*5+4];
-        return gridColumnPosition(g, header);
-      });
-      // Cache one completed local extraction per account. Cached results
-      // still require the same manual review; never cache a failed scan.
-      let cacheKey: string | undefined;
-      let cached: OcrExtractionResponse | undefined;
-      const cacheDb = userId ? getUserOfflineDb(userId) : undefined;
-      if (cacheDb && globalThis.crypto?.subtle) {
-        try {
-          const hash = await crypto.subtle.digest("SHA-256", await selectedFile.arrayBuffer());
-          cacheKey = JSON.stringify(["local-ocr-v7", targetCourse.trim().toUpperCase(), Array.from(new Uint8Array(hash)), grids ?? null, selectedColumns ?? null]);
-          const entry = (await cacheDb.meta.get("localTimetableOcr"))?.value as { key: string; result: OcrExtractionResponse } | undefined;
-          if (entry?.key === cacheKey && entry.result?.provider === "local" && Array.isArray(entry.result.slots)) cached = entry.result;
-        } catch { /* Cache unavailable: scan normally. */ }
-      }
-      const json = cached ?? await extractLocalTimetable(selectedFile, targetCourse, setImportMessage, grids, selectedColumns);
-      const normalizedTarget = targetCourse.normalize("NFKC").toUpperCase().replace(/[‐-—−]/g, "-").replace(/\s+/g, " ").replace(/\s*-\s*/g, "-").trim();
-      if (json.provider !== "local" || json.courseLabel !== normalizedTarget ||
-          !Array.isArray(json.slots) || json.dayCoverage?.length !== 6 ||
-          !DAYS.every(day => {
-            const entries = json.dayCoverage!.filter(entry => entry.dayOfWeek === day.value);
-            return entries.length === 1 && entries[0].matchedCourseLabel === normalizedTarget &&
-              entries[0].classCount === json.slots.filter(slot => slot.dayOfWeek === day.value).length;
-          }) || json.slots.some(slot => !isTeachingDay(slot.dayOfWeek))) {
-        throw new Error("Could not verify all six daily course columns. Your existing timetable has not changed.");
-      }
-      if (!cached && cacheDb && cacheKey && json.slots.every(slot => slot.subjectName.trim())) {
-        try { await cacheDb.meta.put({ key: "localTimetableOcr", value: { key: cacheKey, result: json } }); }
-        catch { /* Extraction remains usable without cache. */ }
+      const formData = new FormData();
+
+      formData.append("image", await prepareAiImage(selectedFile));
+      formData.append("courseLabel", targetCourse);
+
+      const res = await accountFetch(
+        "/api/timetable/import-image",
+        {
+          method: "POST",
+          body: formData,
+        }
+      );
+
+      const json = await res.json().catch(() => ({ error: res.status === 413 ? "Image request is too large. Try a smaller image." : "Timetable extraction returned an invalid response." }));
+
+      if (!res.ok) {
+        setImportError(
+          json.message ??
+            json.error ??
+            "Timetable extraction failed."
+        );
+        return;
       }
 
       if (
@@ -757,8 +765,7 @@ export default function TimetablePage() {
       setRejectedSlots(rejected);
 
       setImportMessage(
-        `Read ${mapped.length} class cells for ${json.courseLabel} using local OCR.` +
-          (mapped.some(slot => !slot.subjectName.trim()) ? " Some subjects are unreadable. Fill in or remove the highlighted empty slots before saving." : "") +
+        `Extracted ${mapped.length} valid classes for ${json.courseLabel}.` +
           (discarded > 0
             ? ` Excluded ${discarded} duplicate or non-matching entries.`
             : "") +
@@ -772,7 +779,6 @@ export default function TimetablePage() {
             : " Review subjects and timings before saving.")
       );
     } catch (error) {
-      setImportMessage("");
       setImportError(
         error instanceof Error
           ? error.message
@@ -1227,7 +1233,7 @@ export default function TimetablePage() {
                           <AlertTriangle className="h-4 w-4 shrink-0" />
                           <span>
                             {slot.note ||
-                              "OCR marked this class as uncertain. Verify its details."}
+                              "AI marked this class as uncertain. Verify its details."}
                           </span>
                         </div>
                       )}
@@ -1461,7 +1467,8 @@ export default function TimetablePage() {
 
           <DialogDescription>
             Upload a college timetable and extract your course
-            schedule on this device. No AI API or image upload is used. Review every day before saving.
+            schedule. Images are sent to the configured AI provider
+            and extraction may consume API quota.
           </DialogDescription>
 
           <div className="mt-4 space-y-4">
@@ -1479,7 +1486,7 @@ export default function TimetablePage() {
 
             {!isOnline && (
               <Alert variant="warning">
-                Local OCR may need internet on first use to load its engine. Saving requires internet.
+                Internet connectivity is required for AI extraction.
               </Alert>
             )}
 
@@ -1527,7 +1534,7 @@ export default function TimetablePage() {
 
             <div>
               <FieldLabel htmlFor="tt-image-file">
-                Timetable image (PNG, JPEG, WEBP, max 20 MB)
+                Timetable image (PNG, JPEG, WEBP, max 20 MB; compressed if needed)
               </FieldLabel>
 
               <Input
@@ -1539,16 +1546,6 @@ export default function TimetablePage() {
                   const file = event.target.files?.[0] ?? null;
 
                   clearExtractionResults();
-                  setManualGrid(false);
-                  setGridPoints([]);
-                  const imageError = file ? validateTimetableImage(file) : null;
-                  if (imageError) {
-                    setSelectedFile(null);
-                    setPreviewUrl(null);
-                    setImportError(imageError);
-                    event.currentTarget.value = "";
-                    return;
-                  }
                   setSelectedFile(file);
 
                   setPreviewUrl(
@@ -1561,46 +1558,6 @@ export default function TimetablePage() {
             {/* Hide large preview after successful extraction. */}
 
             {previewUrl && extractedSlots.length === 0 && (
-              <div className="space-y-2">
-                <Button type="button" variant="outline" disabled={extracting} onClick={() => { setManualGrid(v => !v); setGridPoints([]); setImportError(null); }}>
-                  {manualGrid ? "Use automatic detection" : "Outline daily tables manually"}
-                </Button>
-                {manualGrid && (
-                  <>
-                    <p className="text-sm font-medium">{gridPoints.length === 30 ? "All six tables and course columns selected" : DAYS[Math.floor(gridPoints.length / 5)].label + ": select " + ["top-left", "top-right", "bottom-right", "bottom-left", "your course header"][gridPoints.length % 5]}</p>
-                    <p className="text-xs text-slate-500">Tap the four outer grid corners, starting at the TIME header row and ending at the final time row. Do not include the day title. Then tap the center of your course header. Repeat Monday through Saturday. The exact course header is still checked by OCR.</p>
-                    <div className="max-h-[55vh] overflow-auto rounded-lg border">
-                      <div className="relative w-full">
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img src={previewUrl} alt="Outline the six timetable grids" className="block w-full cursor-crosshair" onClick={event => {
-                          if (extracting || gridPoints.length >= 30) return;
-                          const rect = event.currentTarget.getBoundingClientRect();
-                          const point = { x:(event.clientX-rect.left)/rect.width, y:(event.clientY-rect.top)/rect.height };
-                          setGridPoints(previous => previous.length < 30 ? [...previous, point] : previous);
-                        }} />
-                        <svg className="pointer-events-none absolute inset-0 h-full w-full" viewBox="0 0 1000 1000" preserveAspectRatio="none" aria-hidden="true">
-                          {DAYS.map((day,i) => {
-                            const points = gridPoints.slice(i*5,i*5+4);
-                            const selected = gridPoints[i*5+4];
-                            return <g key={day.value}>
-                              {points.length === 4 && <polygon points={points.map(p => (p.x*1000)+","+(p.y*1000)).join(" ")} fill="#10b981" fillOpacity=".12" stroke="#10b981" strokeWidth="2" vectorEffect="non-scaling-stroke"/>}
-                              {selected && <circle cx={selected.x*1000} cy={selected.y*1000} r="8" fill="#6366f1" stroke="white" strokeWidth="2"/>}
-                              {points.map((p,j) => <circle key={j} cx={p.x*1000} cy={p.y*1000} r="5" fill="#10b981" stroke="white" strokeWidth="1"/>)}
-                            </g>;
-                          })}
-                        </svg>
-                      </div>
-                    </div>
-                    <div className="flex gap-2">
-                      <Button type="button" variant="outline" disabled={extracting || !gridPoints.length} onClick={() => setGridPoints(p => p.slice(0,-1))}>Undo point</Button>
-                      <Button type="button" variant="outline" disabled={extracting || !gridPoints.length} onClick={() => setGridPoints([])}>Reset</Button>
-                    </div>
-                  </>
-                )}
-              </div>
-            )}
-
-            {previewUrl && !manualGrid && extractedSlots.length === 0 && (
               <div className="rounded-xl border border-slate-200 bg-slate-50 p-2 dark:border-slate-800 dark:bg-slate-950/50">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
@@ -1617,8 +1574,8 @@ export default function TimetablePage() {
                 disabled={
                   !selectedFile ||
                   !courseLabel.trim() ||
-                  (manualGrid && gridPoints.length !== 30) ||
-                  extracting
+                  extracting ||
+                  !isOnline
                 }
                 onClick={() => void handleExtractImage()}
               >
@@ -1656,7 +1613,7 @@ export default function TimetablePage() {
                 role="status"
                 className="text-xs text-slate-500 dark:text-slate-400"
               >
-                Reading each daily course column and validating class timings...
+                Reading your course column and validating class timings...
               </p>
             )}
 
@@ -1746,7 +1703,7 @@ export default function TimetablePage() {
                   your original image. No classes have been saved yet.
                 </Alert>
 
-                {/* Show all six verified days, including empty course columns. */}
+                {/* Only days containing extracted classes are shown. */}
 
                 <div className="max-h-[42vh] overflow-y-auto space-y-3 pr-1">
                   {filteredImportedSlots.length === 0 && (
@@ -1761,6 +1718,8 @@ export default function TimetablePage() {
                       .sort((a, b) =>
                         a.startTime.localeCompare(b.startTime)
                       );
+
+                    if (daySlots.length === 0) return null;
 
                     return (
                       <div

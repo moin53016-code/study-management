@@ -1,7 +1,7 @@
 import "server-only";
 import type {DbClient,DbQueryable} from "@/lib/db/client";
 import {createSemester,saveTimetableVersion,DomainError,previewTimetableReconciliation} from "@/lib/db/repositories";
-import {getTodayDateString} from "@/lib/dates/timezone";
+import {getTodayDateString,addDaysToDateString} from "@/lib/dates/timezone";
 import {lookupOfficial} from "./lookup";
 import {academicKey,type AcademicKey} from "./academic";
 function nested(tx:DbQueryable):DbClient{return {query:tx.query.bind(tx),transaction:fn=>fn(tx)};}
@@ -57,7 +57,9 @@ export async function syncOfficialSemester(db:DbClient,userId:string,semesterId:
  if(!locked||locked.official_master_id!==row.official_master_id)return;
  const versions=await tx.query("SELECT label FROM timetable_versions WHERE semester_id=$1 ORDER BY effective_from DESC",[semesterId]);
  if(versions.rows.some(v=>!String(v.label).startsWith("Official ")))return;
- const effective=master.effectiveFrom<today?today:master.effectiveFrom;
+ // Never rewrite today or past occurrences during automatic updates.
+ const tomorrow=addDaysToDateString(today,1);
+ const effective=master.effectiveFrom<tomorrow?tomorrow:master.effectiveFrom;
  const preview=await previewTimetableReconciliation(tx,userId,semesterId,effective);
  if(preview.markedAttendanceCount||preview.extraClassesCount)return;
  await saveTimetableVersion(nested(tx),userId,{semesterId,effectiveFrom:effective,slots:master.slots,label:"Official "+master.id});

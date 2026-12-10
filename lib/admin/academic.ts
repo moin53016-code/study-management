@@ -22,10 +22,13 @@ export type AcademicKey = z.infer<typeof academicKey>;
 export type MasterInput = z.infer<typeof masterInput>;
 export type MasterVersion = {id:string; batch:"A"|"B"|"Both"; effectiveFrom:string; semesterStart:string; version:number; replaceSpecific:boolean};
 export function chooseMaster<T extends MasterVersion>(versions:T[],batch:"A"|"B",date:string):T|undefined {
- const eligible=versions.filter(v=>v.effectiveFrom<=date&&(v.batch===batch||v.batch==="Both")).sort((a,b)=>b.effectiveFrom.localeCompare(a.effectiveFrom)||b.version-a.version);
- const common=eligible.find(v=>v.batch==="Both");
- const specific=eligible.find(v=>v.batch===batch);
- if(common?.replaceSpecific&&specific&&common.effectiveFrom>=specific.effectiveFrom&&common.version>specific.version)return common;
+ const eligible=versions.filter(v=>v.effectiveFrom<=date&&(v.batch===batch||v.batch==="Both")).sort((a,b)=>a.effectiveFrom.localeCompare(b.effectiveFrom)||a.version-b.version);
+ let common:T|undefined;
+ let specific:T|undefined;
+ for(const v of eligible){
+  if(v.batch==="Both"){common=v;if(v.replaceSpecific)specific=undefined;}
+  else specific=v;
+ }
  return specific??common;
 }
 

@@ -11,3 +11,13 @@ describe("official academic matching",()=>{
 
 it("filters common and batch-specific classes",()=>{expect(appliesToBatch("Batch A","A")).toBe(true);expect(appliesToBatch("Batch A","B")).toBe(false);expect(appliesToBatch("Both","B")).toBe(true);expect(appliesToBatch("unknown","A")).toBe(false);});
 it("rejects overlapping classes for the same batch",()=>{const slot={subjectName:"DBMS",dayOfWeek:1,startTime:"09:00",endTime:"10:00"};expect(masterInput.safeParse({department:"IT",course:"BCA",semester:4,batch:"Both",semesterStart:"2027-01-04",effectiveFrom:"2027-01-04",slots:[slot,{...slot,subjectName:"OS"}]}).success).toBe(false);});
+
+it("keeps a replaced specific schedule retired after later common updates",()=>{
+ const base={id:"a",batch:"A" as const,effectiveFrom:"2027-01-04",semesterStart:"2027-01-04",version:1,replaceSpecific:false};
+ const reset={...base,id:"reset",batch:"Both" as const,effectiveFrom:"2027-01-11",version:2,replaceSpecific:true};
+ const next={...reset,id:"next",effectiveFrom:"2027-01-18",version:3,replaceSpecific:false};
+ expect(chooseMaster([next,base,reset],"A","2027-01-18")?.id).toBe("next");
+ const specific={...base,id:"new-a",effectiveFrom:"2027-01-25",version:4};
+ expect(chooseMaster([next,base,reset,specific],"A","2027-01-25")?.id).toBe("new-a");
+ expect(chooseMaster([next,base,reset,specific],"B","2027-01-25")?.id).toBe("next");
+});

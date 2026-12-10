@@ -1,5 +1,5 @@
 CREATE TABLE IF NOT EXISTS pending_official_semesters (
- user_id uuid PRIMARY KEY REFERENCES profiles(auth_user_id) ON DELETE CASCADE,
+ user_id text PRIMARY KEY REFERENCES profiles(auth_user_id) ON DELETE CASCADE,
  department text NOT NULL,
  course text NOT NULL,
  semester_number integer NOT NULL CHECK(semester_number BETWEEN 1 AND 8),

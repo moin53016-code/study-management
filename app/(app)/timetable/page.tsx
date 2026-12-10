@@ -125,11 +125,12 @@ async function isolateCourseColumns(file: File, points: CropPoint[]): Promise<Fi
          pairs[i].course.y < pairs[i-1].course.y+pairs[i-1].course.h) throw new Error("Daily selections overlap or are out of order.");
     }
     const maxWidth=Math.max(...pairs.map(v=>v.time.w+v.course.w));
-    const totalHeight=pairs.reduce((n,v)=>n+Math.max(v.time.h,v.course.h),0);
+    const span=(v:typeof pairs[number])=>Math.max(v.time.y+v.time.h,v.course.y+v.course.h)-Math.min(v.time.y,v.course.y);
+    const totalHeight=pairs.reduce((n,v)=>n+span(v),0);
     const scale=Math.min(2, 1200/maxWidth, 3900/totalHeight);
     const gap=12, titleHeight=28;
     canvas.width=Math.ceil(maxWidth*scale)+gap*3;
-    canvas.height=pairs.reduce((n,v)=>n+Math.ceil(Math.max(v.time.h,v.course.h)*scale)+titleHeight+gap, gap);
+    canvas.height=pairs.reduce((n,v)=>n+Math.ceil(span(v)*scale)+titleHeight+gap, gap);
     const ctx=canvas.getContext("2d");
     if(!ctx) throw new Error("Could not isolate columns.");
     ctx.fillStyle="#fff"; ctx.fillRect(0,0,canvas.width,canvas.height);
@@ -137,10 +138,11 @@ async function isolateCourseColumns(file: File, points: CropPoint[]): Promise<Fi
     for(const {day,time,course} of pairs) {
       ctx.fillStyle="#000";ctx.font="bold 18px sans-serif";ctx.fillText(day.label,gap,y+20);
       y+=titleHeight;
-      const height=Math.ceil(Math.max(time.h,course.h)*scale);
+      const top=Math.min(time.y,course.y);
+      const height=Math.ceil(span({day,time,course})*scale);
       // Preserve original pixels inside each selected column; no adjacent column is drawn.
-      ctx.drawImage(bitmap,time.x,time.y,time.w,time.h,gap,y,Math.ceil(time.w*scale),height);
-      ctx.drawImage(bitmap,course.x,course.y,course.w,course.h,gap*2+Math.ceil(time.w*scale),y,Math.ceil(course.w*scale),height);
+      ctx.drawImage(bitmap,time.x,time.y,time.w,time.h,gap,y+(time.y-top)*scale,Math.ceil(time.w*scale),Math.ceil(time.h*scale));
+      ctx.drawImage(bitmap,course.x,course.y,course.w,course.h,gap*2+Math.ceil(time.w*scale),y+(course.y-top)*scale,Math.ceil(course.w*scale),Math.ceil(course.h*scale));
       y+=height+gap;
     }
     const blob=await new Promise<Blob|null>(resolve=>canvas.toBlob(resolve,"image/png"));
@@ -314,19 +316,14 @@ export default function TimetablePage() {
   const [isolatedUrl,setIsolatedUrl]=React.useState<string|null>(null);
   const [cropConfirmed,setCropConfirmed]=React.useState(false);
   const [preparingCrop,setPreparingCrop]=React.useState(false);
-  React.useEffect(()=>{
-    if(!isolatedFile){setIsolatedUrl(null);return;}
-    const url=URL.createObjectURL(isolatedFile);
-    setIsolatedUrl(url);
-    return ()=>URL.revokeObjectURL(url);
-  },[isolatedFile]);
+  React.useEffect(()=>()=>{if(isolatedUrl)URL.revokeObjectURL(isolatedUrl);},[isolatedUrl]);
   function resetCrop(points:CropPoint[]=[]){
-    setCropPoints(points);setIsolatedFile(null);setCropConfirmed(false);
+    setCropPoints(points);setIsolatedFile(null);setIsolatedUrl(null);setCropConfirmed(false);
   }
   async function prepareCrop(){
     if(!selectedFile||preparingCrop)return;
     setPreparingCrop(true);setImportError(null);
-    try{setIsolatedFile(await isolateCourseColumns(selectedFile,cropPoints));setCropConfirmed(false);}
+    try{const file=await isolateCourseColumns(selectedFile,cropPoints);setIsolatedFile(file);setIsolatedUrl(URL.createObjectURL(file));setCropConfirmed(false); }
     catch(error){setImportError(error instanceof Error?error.message:"Could not isolate columns.");}
     finally{setPreparingCrop(false);}
   }
@@ -781,6 +778,7 @@ export default function TimetablePage() {
           index: number
         ) => ({
           ...slot,
+          uncertain: true,
           color: COLORS[index % COLORS.length],
         })
       );
@@ -1700,7 +1698,7 @@ export default function TimetablePage() {
 
               <Button
                 variant="outline"
-                disabled={extracting}
+                disabled={extracting || preparingCrop}
                 onClick={() => {
                   closeImageImport();
                   openTimetableEditor();

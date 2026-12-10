@@ -52,7 +52,7 @@ import {
   getTodayDateString,
 } from "@/lib/dates/timezone";
 
-import type { RejectedOcrSlot } from "@/lib/ocr/provider";
+import type { OcrExtractionResponse, RejectedOcrSlot } from "@/lib/ocr/provider";
 import type { DailyGrid, GridPoint } from "@/lib/ocr/local-timetable";
 
 const DAYS = [
@@ -633,7 +633,24 @@ export default function TimetablePage() {
     try {
       const { extractLocalTimetable } = await import("@/lib/ocr/local-timetable");
       const grids = manualGrid ? DAYS.map((_, i) => gridPoints.slice(i*4, i*4+4) as DailyGrid) : undefined;
-      const json = await extractLocalTimetable(selectedFile, targetCourse, setImportMessage, grids);
+      // Cache one completed local extraction per account. Cached results
+      // still require the same manual review; never cache a failed scan.
+      let cacheKey: string | undefined;
+      let cached: OcrExtractionResponse | undefined;
+      const cacheDb = userId ? getUserOfflineDb(userId) : undefined;
+      if (cacheDb && globalThis.crypto?.subtle) {
+        try {
+          const hash = await crypto.subtle.digest("SHA-256", await selectedFile.arrayBuffer());
+          cacheKey = JSON.stringify(["local-ocr-v2", targetCourse.trim().toUpperCase(), Array.from(new Uint8Array(hash)), grids ?? null]);
+          const entry = (await cacheDb.meta.get("localTimetableOcr"))?.value as { key: string; result: OcrExtractionResponse } | undefined;
+          if (entry?.key === cacheKey && entry.result?.provider === "local" && Array.isArray(entry.result.slots)) cached = entry.result;
+        } catch { /* Cache unavailable: scan normally. */ }
+      }
+      const json = cached ?? await extractLocalTimetable(selectedFile, targetCourse, setImportMessage, grids);
+      if (!cached && cacheDb && cacheKey) {
+        try { await cacheDb.meta.put({ key: "localTimetableOcr", value: { key: cacheKey, result: json } }); }
+        catch { /* Extraction remains usable without cache. */ }
+      }
 
       if (
         typeof json.courseLabel !== "string" ||
@@ -1693,7 +1710,7 @@ export default function TimetablePage() {
                   your original image. No classes have been saved yet.
                 </Alert>
 
-                {/* Only days containing extracted classes are shown. */}
+                {/* Show all six verified days, including empty course columns. */}
 
                 <div className="max-h-[42vh] overflow-y-auto space-y-3 pr-1">
                   {filteredImportedSlots.length === 0 && (
@@ -1708,8 +1725,6 @@ export default function TimetablePage() {
                       .sort((a, b) =>
                         a.startTime.localeCompare(b.startTime)
                       );
-
-                    if (daySlots.length === 0) return null;
 
                     return (
                       <div

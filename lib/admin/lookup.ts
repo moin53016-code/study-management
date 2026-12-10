@@ -1,6 +1,6 @@
 import "server-only";
 import {getAdminDb} from "./db";
-import {chooseMaster,type AcademicKey,type MasterVersion} from "./academic";
+import {chooseMaster,appliesToBatch,type AcademicKey} from "./academic";
 import {weeklySlotInputSchema} from "@/lib/validation/schemas";
 import {z} from "zod";
 export async function lookupOfficial(key:AcademicKey, date:string, semesterStart?:string){
@@ -9,6 +9,6 @@ export async function lookupOfficial(key:AcademicKey, date:string, semesterStart
  const versions=result.rows.filter(r=>r.semester_start===cycle).map(r=>({id:r.id,batch:r.batch,effectiveFrom:r.effective_from,semesterStart:r.semester_start,version:Number(r.version),replaceSpecific:r.replace_specific,slots:r.slots}));
  const chosen=chooseMaster(versions,key.batch,date)??(versions.length&&cycle&&date<cycle?chooseMaster(versions,key.batch,cycle):undefined);
  if(!chosen)return null;
- const slots=z.array(weeklySlotInputSchema).parse(chosen.slots).filter(s=>!s.batchSection||["BOTH","ALL",key.batch,"BATCH "+key.batch].includes(s.batchSection.trim().toUpperCase()));
+ const slots=z.array(weeklySlotInputSchema).parse(chosen.slots).filter(s=>appliesToBatch(s.batchSection,key.batch));
  return {...chosen,slots};
 }

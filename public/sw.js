@@ -1,6 +1,6 @@
 /* Study Management Service Worker — public app shell cache & Web Push */
 
-const CACHE_NAME = "study-mgmt-shell-v4";
+const CACHE_NAME = "study-mgmt-shell-v5";
 
 const APP_SHELL_ROUTES = [
   "/today",

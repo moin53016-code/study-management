@@ -134,7 +134,7 @@ The image may contain several daily timetable grids,
 with different courses, semesters and divisions.
 
 Extract ONLY the exact requested course.
-The application may supply a composite of six user-selected daily TIME and course column crops, with day labels added by the application. Use the visible printed course header, not the added day label, as evidence of course identity. A white gutter between the two columns is intentional. Do not infer any missing class or time from that gutter. Match each subject to its printed time row; if the two columns are misaligned, mark the day uncertain rather than guessing. A blank subject cell during a printed time range is not a class.
+The application may supply a composite of six automatically located daily TIME and course column crops, with day labels added by the application. Use the visible printed course header, not the added day label, as evidence of course identity. A white gutter between the two columns is intentional. Do not infer any missing class or time from that gutter. Match each subject to its printed time row; if the two columns are misaligned, mark the day uncertain rather than guessing. A blank subject cell during a printed time range is not a class.
 
 COLUMN IDENTIFICATION:
 

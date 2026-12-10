@@ -317,6 +317,8 @@ const GEMINI_RESPONSE_SCHEMA = {
 };
 
 interface ProviderRequest {
+  prompt?: string;
+  responseSchema?: object;
   apiKey: string;
   model: string;
   base64Image: string;
@@ -496,9 +498,7 @@ async function extractWithGemini(
           role: "user",
           parts: [
             {
-              text: buildExtractionPrompt(
-                params.courseLabel
-              ),
+              text: params.prompt ?? buildExtractionPrompt(params.courseLabel),
             },
             {
               inlineData: {
@@ -511,7 +511,7 @@ async function extractWithGemini(
       ],
       generationConfig: {
         responseMimeType: "application/json",
-        responseSchema: GEMINI_RESPONSE_SCHEMA,
+        responseSchema: params.responseSchema ?? GEMINI_RESPONSE_SCHEMA,
         maxOutputTokens: 16384,
       },
     }
@@ -593,16 +593,14 @@ async function extractWithOpenAI(
       messages: [
         {
           role: "system",
-          content: buildExtractionPrompt(
-            params.courseLabel
-          ),
+          content: params.prompt ?? buildExtractionPrompt(params.courseLabel),
         },
         {
           role: "user",
           content: [
             {
               type: "text",
-              text: "Extract only the requested course timetable.",
+              text: "Follow the requested image analysis and return JSON.",
             },
             {
               type: "image_url",
@@ -1027,4 +1025,30 @@ export async function extractTimetableFromImage(
     batchesDetected,
     warnings,
   };
+}
+const columnBoxSchema=z.tuple([z.number().int().min(0).max(1000),z.number().int().min(0).max(1000),z.number().int().min(0).max(1000),z.number().int().min(0).max(1000)]);
+const locationSchema=z.object({days:z.array(z.object({dayOfWeek:z.number().int().min(1).max(6),dayLabel:z.string(),courseHeader:z.string(),timeHeader:z.string(),timeBox:columnBoxSchema,courseBox:columnBoxSchema})).length(6)});
+const locationResponseSchema={type:"OBJECT",properties:{days:{type:"ARRAY",items:{type:"OBJECT",properties:{dayOfWeek:{type:"INTEGER"},dayLabel:{type:"STRING"},courseHeader:{type:"STRING"},timeHeader:{type:"STRING"},timeBox:{type:"ARRAY",items:{type:"INTEGER"}},courseBox:{type:"ARRAY",items:{type:"INTEGER"}}},required:["dayOfWeek","dayLabel","courseHeader","timeHeader","timeBox","courseBox"]}}},required:["days"]};
+
+export async function locateTimetableColumns(params:{base64Image:string;mimeType:string;courseLabel:string}) {
+  const courseLabel=courseLabelSchema.parse(params.courseLabel);
+  const provider=(process.env.TIMETABLE_OCR_PROVIDER??"none").trim().toLowerCase();
+  const apiKey=(process.env.TIMETABLE_OCR_API_KEY??"").trim();
+  if(!apiKey||(provider!=="gemini"&&provider!=="openai")) throw new OcrProviderError("Configure the AI provider and API key.","OCR_NOT_CONFIGURED",503);
+  const model=process.env.TIMETABLE_OCR_MODEL?.trim()||(provider==="gemini"?"gemini-3.5-flash-lite":"gpt-4o-mini");
+  const prompt="Locate, do not transcribe, the six daily timetable grids Monday through Saturday. Target exact printed course header: "+JSON.stringify(courseLabel)+". For each day independently return dayOfWeek (Monday=1), actual printed dayLabel, courseHeader and timeHeader, and two tight axis-aligned bounding boxes timeBox and courseBox in [ymin,xmin,ymax,xmax] order, normalized to 0..1000 across the entire input image. Include printed header and all rows through bottom of that day's table. Exclude every neighboring course column and day title. Both boxes must follow the same vertical time span. If ambiguous or tilted such that an axis-aligned box includes adjacent subjects, omit that day. Never guess a header or box. Return JSON object with days array only.";
+  const request={...params,courseLabel,apiKey,model,prompt,responseSchema:locationResponseSchema};
+  const raw=provider==="gemini"?await extractWithGemini(request):await extractWithOpenAI(request);
+  let parsed:unknown;
+  try{parsed=JSON.parse(raw);}catch{throw new OcrProviderError("AI returned invalid column coordinates.","OCR_COLUMN_LOCATION",422);}
+  const result=locationSchema.safeParse(parsed);
+  if(!result.success) throw new OcrProviderError("AI could not locate all six course columns. Try a straight image.","OCR_COLUMN_LOCATION",422);
+  const days=result.data.days.sort((a,b)=>a.dayOfWeek-b.dayOfWeek);
+  const names=["MONDAY","TUESDAY","WEDNESDAY","THURSDAY","FRIDAY","SATURDAY"];
+  const valid=days.every((d,i)=>{
+    const [ty,tx,tb,tr]=d.timeBox,[cy,cx,cb,cr]=d.courseBox;
+    return d.dayOfWeek===i+1&&d.dayLabel.trim().toUpperCase()===names[i]&&normalizeCourseLabel(d.courseHeader)===courseLabel&&d.timeHeader.trim().toUpperCase()==="TIME"&&ty<tb&&tx<tr&&cy<cb&&cx<cr&&tr<=cx&&Math.abs(ty-cy)<=12&&Math.abs(tb-cb)<=12&&(i===0||(ty>=days[i-1].timeBox[2]&&cy>=days[i-1].courseBox[2]));
+  });
+  if(!valid) throw new OcrProviderError("AI could not verify exact course boundaries for all six days. Try a straight image.","OCR_COLUMN_LOCATION",422);
+  return {days};
 }

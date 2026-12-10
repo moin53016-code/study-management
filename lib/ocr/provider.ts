@@ -23,6 +23,7 @@ export interface OcrExtractionResponse {
   slots: OcrSlot[];
   batchesDetected: string[];
   warnings: ReturnType<typeof analyzeTimetableSlots>;
+  dayCoverage?: { dayOfWeek: number; classCount: number; matchedCourseLabel: string }[];
 }
 
 export class OcrProviderError extends Error {
@@ -169,7 +170,7 @@ export function parseCourseExtraction(
     parsed = JSON.parse(cleanText);
   } catch {
     throw new OcrProviderError(
-      "The AI returned invalid timetable JSON.",
+      "The extraction returned invalid timetable JSON.",
       "OCR_INVALID_JSON",
       422
     );
@@ -180,7 +181,7 @@ export function parseCourseExtraction(
 
   if (!envelope.success) {
     throw new OcrProviderError(
-      "The AI returned an invalid timetable structure.",
+      "The extraction returned an invalid timetable structure.",
       "OCR_VALIDATION_FAILED",
       422
     );

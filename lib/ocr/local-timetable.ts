@@ -83,7 +83,7 @@ function deskewDay(source: HTMLCanvasElement, top: number, bottom: number): HTML
   return out;
 }
 
-function timeRange(text: string, previous: number | null): [number, number] {
+export function parseLocalTimeRange(text: string, previous: number | null): [number, number] {
   const matches = [...text.matchAll(/\b(\d{1,2})\s*[:.]\s*(\d{2})\s*(AM|PM)?\b/gi)];
   if (matches.length !== 2) return fail();
   let last = previous;
@@ -215,7 +215,7 @@ export async function extractLocalTimetable(file: File, course: string, progress
         if (end-y < 10) return fail();
         const time = await read(vertical[0]+pad,y+pad,vertical[1]-vertical[0]-2*pad,end-y-2*pad,PSM.SINGLE_BLOCK);
         if (time.confidence < 65) return fail();
-        const [start,finish] = timeRange(time.text,previous);
+        const [start,finish] = parseLocalTimeRange(time.text,previous);
         previous = finish;
         // Recess rows have merged cells. Confirm the printed recess label.
         const boundary = (x: number) => {

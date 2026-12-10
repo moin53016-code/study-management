@@ -6,8 +6,8 @@ import {
 import { privateHeaders } from "@/lib/auth/account-binding";
 import { getDb } from "@/lib/db/client";
 import { listSemesters } from "@/lib/db/repositories";
-import { academicKey } from "@/lib/admin/academic";
-import { createOfficialSemester, getPendingOfficial } from "@/lib/admin/student-sync";
+import { academicKey } from "@/lib/official-timetable/academic";
+import { createOfficialSemester, getPendingOfficial } from "@/lib/official-timetable/student-sync";
 import { createSemesterSchema } from "@/lib/validation/schemas";
 
 export async function GET(req: NextRequest) {

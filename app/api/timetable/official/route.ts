@@ -1,8 +1,8 @@
 import {NextRequest,NextResponse} from "next/server";
 import {requireAuthenticatedUser,handleApiError} from "@/lib/auth/require-user";
 import {privateHeaders} from "@/lib/auth/account-binding";
-import {academicKey} from "@/lib/admin/academic";
-import {lookupOfficial} from "@/lib/admin/lookup";
+import {academicKey} from "@/lib/official-timetable/academic";
+import {lookupOfficial} from "@/lib/official-timetable/lookup";
 export async function GET(req:NextRequest){try{
  const auth=await requireAuthenticatedUser(req);
  const p=req.nextUrl.searchParams;

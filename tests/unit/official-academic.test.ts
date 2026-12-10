@@ -1,5 +1,5 @@
 import {describe,it,expect} from "vitest";
-import {academicKey,chooseMaster,calendarDate,appliesToBatch,masterInput} from "@/lib/admin/academic";
+import {academicKey,chooseMaster,calendarDate,appliesToBatch,masterInput} from "@/lib/official-timetable/academic";
 describe("official academic matching",()=>{
  it("normalizes typed short codes",()=>expect(academicKey.parse({department:" it ",course:"bca",semester:4,batch:"A"})).toEqual({department:"IT",course:"BCA",semester:4,batch:"A"}));
  it("rejects invalid dates",()=>expect(calendarDate.safeParse("2027-02-30").success).toBe(false));

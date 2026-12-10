@@ -4,7 +4,6 @@ import * as React from "react";
 import Link from "next/link";
 
 import {
-  AlertTriangle,
   CalendarDays,
   Layers,
   Plus,
@@ -48,7 +47,6 @@ import {
   getTodayDateString,
 } from "@/lib/dates/timezone";
 
-import type { RejectedOcrSlot } from "@/lib/ocr/provider";
 
 const DAYS = [
   { value: 1, short: "Mon", label: "Monday" },
@@ -68,16 +66,12 @@ const COLORS = [
   "#7c3aed",
 ];
 
-type ImportedSlot = SlotCandidate & {
-  uncertain?: boolean;
-  note?: string | null;
-};
 
 function isTeachingDay(day: number): boolean {
   return Number.isInteger(day) && day >= 1 && day <= 6;
 }
 
-function createEmptySlot(index = 0): ImportedSlot {
+function createEmptySlot(index = 0): SlotCandidate {
   return {
     subjectName: "",
     dayOfWeek: 1,
@@ -88,58 +82,6 @@ function createEmptySlot(index = 0): ImportedSlot {
     batchSection: "",
     color: COLORS[index % COLORS.length],
   };
-}
-
-function RejectedSlotsWarning({
-  count,
-  slots,
-}: {
-  count: number;
-  slots: RejectedOcrSlot[];
-}) {
-  if (count === 0) return null;
-
-  return (
-    <Alert
-      variant="warning"
-      title={`${count} extracted ${
-        count === 1 ? "class needs" : "classes need"
-      } correction`}
-    >
-      <p className="text-xs leading-relaxed">
-        These classes were not imported because their extracted
-        details were invalid. Compare them with the original
-        image and add or correct missing classes before saving.
-      </p>
-
-      {slots.length > 0 && (
-        <div className="mt-3 max-h-48 overflow-y-auto space-y-2">
-          {slots.map((slot, index) => (
-            <div
-              key={index}
-              className="rounded-lg border border-amber-200 bg-white/50 p-2.5 dark:border-amber-900/60 dark:bg-slate-950/30"
-            >
-              <p className="text-sm font-semibold">
-                {slot.subjectName}
-              </p>
-
-              <p className="mt-1 text-xs">
-                {DAYS.find(
-                  (day) => day.value === slot.dayOfWeek
-                )?.label ?? "Unknown day"}
-                {" · "}
-                {slot.startTime} – {slot.endTime}
-              </p>
-
-              <p className="mt-1 text-xs break-words">
-                {slot.reason}
-              </p>
-            </div>
-          ))}
-        </div>
-      )}
-    </Alert>
-  );
 }
 
 export default function TimetablePage() {
@@ -181,7 +123,7 @@ export default function TimetablePage() {
   const [versionLabel, setVersionLabel] = React.useState("");
 
   const [draftSlots, setDraftSlots] =
-    React.useState<ImportedSlot[]>([]);
+    React.useState<SlotCandidate[]>([]);
 
   const [reconciliationPreview, setReconciliationPreview] =
     React.useState<{
@@ -199,14 +141,6 @@ export default function TimetablePage() {
   const [saving, setSaving] = React.useState(false);
   const saveInFlight = React.useRef(false);
 
-  const [editorInvalidCount, setEditorInvalidCount] =
-    React.useState(0);
-
-  const [editorRejectedSlots, setEditorRejectedSlots] =
-    React.useState<RejectedOcrSlot[]>([]);
-
-  const [confirmedOcrReview, setConfirmedOcrReview] =
-    React.useState(false);
 
   if (!activeSemester) {
     return (
@@ -257,9 +191,6 @@ export default function TimetablePage() {
 
   const draftWarnings = analyzeTimetableSlots(draftSlots);
 
-  const needsOcrReview =
-    editorInvalidCount > 0 ||
-    draftSlots.some((slot) => slot.uncertain);
 
   function getDefaultEffectiveDate() {
     if (!activeSemester) return "";
@@ -276,7 +207,7 @@ export default function TimetablePage() {
 
   function toDraftSlot(
     slot: (typeof versionSlots)[number]
-  ): ImportedSlot {
+  ): SlotCandidate {
     return {
       subjectName: slot.subjectNameSnapshot,
       dayOfWeek: slot.dayOfWeek,
@@ -293,9 +224,6 @@ export default function TimetablePage() {
     setEditorError(null);
     setConfirmReconcile(false);
     setReconciliationPreview(null);
-    setEditorInvalidCount(0);
-    setEditorRejectedSlots([]);
-    setConfirmedOcrReview(false);
   }
 
   function openTimetableEditor(day?: number) {
@@ -329,7 +257,6 @@ export default function TimetablePage() {
   }
 
   function resetSlotConfirmations() {
-    setConfirmedOcrReview(false);
     setConfirmReconcile(false);
     setReconciliationPreview(null);
   }
@@ -383,12 +310,6 @@ export default function TimetablePage() {
       return;
     }
 
-    if (needsOcrReview && !confirmedOcrReview) {
-      setEditorError(
-        "Review the missing or uncertain classes before saving."
-      );
-      return;
-    }
 
     if (editorDay === null && visibleDraftCount === 0) {
       setEditorError("Add at least one class before saving.");
@@ -782,10 +703,6 @@ export default function TimetablePage() {
             )}
 
             <fieldset disabled={saving} className="space-y-4">
-              <RejectedSlotsWarning
-                count={editorInvalidCount}
-                slots={editorRejectedSlots}
-              />
 
               <div className="grid gap-3 sm:grid-cols-2">
                 <div>
@@ -881,15 +798,6 @@ export default function TimetablePage() {
                       key={index}
                       className="rounded-lg border border-slate-200 p-3 space-y-2.5 dark:border-slate-800"
                     >
-                      {slot.uncertain && (
-                        <div className="flex items-start gap-2 rounded-md bg-amber-50 p-2 text-xs text-amber-800 dark:bg-amber-950/40 dark:text-amber-400">
-                          <AlertTriangle className="h-4 w-4 shrink-0" />
-                          <span>
-                            {slot.note ||
-                              "AI marked this class as uncertain. Verify its details."}
-                          </span>
-                        </div>
-                      )}
 
                       <div className="grid gap-2.5 sm:grid-cols-4">
                         <div className="sm:col-span-2">
@@ -1038,26 +946,6 @@ export default function TimetablePage() {
                 })}
               </div>
 
-              {needsOcrReview && (
-                <div className="rounded-lg border border-amber-200 bg-amber-50/50 p-3 dark:border-amber-900/60 dark:bg-amber-950/30">
-                  <label className="flex items-start gap-2.5 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      className="mt-0.5"
-                      checked={confirmedOcrReview}
-                      onChange={(event) =>
-                        setConfirmedOcrReview(event.target.checked)
-                      }
-                    />
-
-                    <span className="text-xs leading-relaxed">
-                      I have compared the extracted timetable with
-                      the original image, checked uncertain timings,
-                      and added or corrected missing classes as needed.
-                    </span>
-                  </label>
-                </div>
-              )}
 
               <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
                 <Button
@@ -1082,9 +970,7 @@ export default function TimetablePage() {
                   <Button
                     type="submit"
                     disabled={
-                      saving ||
-                      !isOnline ||
-                      (needsOcrReview && !confirmedOcrReview)
+                      saving || !isOnline
                     }
                   >
                     {saving

@@ -5,7 +5,7 @@ import {
   requireExpectedAccount,
 } from "@/lib/auth/require-user";
 import { privateHeaders } from "@/lib/auth/account-binding";
-import { syncOfficialSemester, activatePendingOfficial } from "@/lib/admin/student-sync";
+import { syncOfficialSemester, activatePendingOfficial } from "@/lib/official-timetable/student-sync";
 import { getDb } from "@/lib/db/client";
 import {
   ensureProfile,

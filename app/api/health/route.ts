@@ -78,9 +78,9 @@ export async function GET() {
           process.env.SCHEDULER_SECRET
         ),
 
-        ocrProvider:
-          process.env.TIMETABLE_OCR_PROVIDER ??
-          "none",
+        officialTimetableConfigured: Boolean(
+          process.env.OFFICIAL_TIMETABLE_DATABASE_URL?.trim()
+        ),
 
         holidayProvider:
           process.env.HOLIDAY_PROVIDER ??

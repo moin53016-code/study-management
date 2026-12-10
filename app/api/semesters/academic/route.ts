@@ -3,7 +3,7 @@ import {requireAuthenticatedUser,handleApiError} from "@/lib/auth/require-user";
 import {privateHeaders} from "@/lib/auth/account-binding";
 import {getDb} from "@/lib/db/client";
 import {DomainError} from "@/lib/db/repositories";
-import {academicKey} from "@/lib/admin/academic";
+import {academicKey} from "@/lib/official-timetable/academic";
 export const dynamic="force-dynamic";
 export async function GET(req:NextRequest){try{
  const auth=await requireAuthenticatedUser(req);

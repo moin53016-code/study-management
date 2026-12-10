@@ -1,6 +1,0 @@
-"use client";
-import { useState } from "react";
-export default function AdminLogin(){
- const [email,E]=useState("");const [password,P]=useState("");const [error,F]=useState("");const [busy,B]=useState(false);
- return <main className="min-h-screen grid place-items-center p-5"><form className="w-full max-w-sm space-y-4 rounded-2xl border bg-white p-6 dark:bg-slate-900" onSubmit={async e=>{e.preventDefault();B(true);F("");try{const r=await fetch("/api/admin/auth",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({email,password})});const d=await r.json();if(!r.ok)throw new Error(d.error);location.assign("/admin");}catch(e){F(e instanceof Error?e.message:"Login failed");}finally{B(false);}}}><h1 className="text-2xl font-bold">Admin Portal</h1><p>Authorized administrators only</p><label className="block">Admin email<input className="block w-full rounded border p-2" type="email" autoComplete="username" required value={email} onChange={e=>E(e.target.value)}/></label><label className="block">Password<input className="block w-full rounded border p-2" type="password" autoComplete="current-password" required value={password} onChange={e=>P(e.target.value)}/></label>{error&&<p role="alert">{error}</p>}<button disabled={busy} className="w-full rounded-lg bg-indigo-600 p-3 text-white">{busy?"Signing in…":"Sign in"}</button></form></main>;
-}

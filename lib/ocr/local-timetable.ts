@@ -56,6 +56,33 @@ function rectify(source: HTMLCanvasElement, corners: DailyGrid): HTMLCanvasEleme
   return out;
 }
 
+/** Estimate horizontal grid tilt separately for each day. */
+function deskewDay(source: HTMLCanvasElement, top: number, bottom: number): HTMLCanvasElement {
+  const w=source.width, h=bottom-top;
+  if (h<40) return fail();
+  const data=source.getContext("2d")!.getImageData(0,top,w,h).data;
+  let bestSlope=0, bestScore=-1;
+  for(let k=-12;k<=12;k++) {
+    const slope=k*0.004;
+    const projection=new Uint32Array(h+Math.ceil(w*0.1)+4);
+    const offset=Math.ceil(w*0.05)+1;
+    for(let x=0;x<w;x+=5) for(let y=0;y<h;y+=2) {
+      if(data[(y*w+x)*4]<128) projection[Math.round(y-slope*(x-w/2))+offset]++;
+    }
+    const score=Array.from(projection).sort((a,b)=>b-a).slice(0,16).reduce((sum,n)=>sum+n*n,0);
+    if(score>bestScore) {bestScore=score;bestSlope=slope;}
+  }
+  const margin=Math.ceil(w*0.025)+4;
+  const out=document.createElement("canvas");
+  out.width=w;out.height=h+margin*2;
+  const ctx=out.getContext("2d")!;
+  ctx.fillStyle="white";ctx.fillRect(0,0,w,out.height);
+  ctx.setTransform(1,-bestSlope,0,1,0,margin+bestSlope*w/2);
+  ctx.drawImage(source,0,top,w,h,0,0,w,h);
+  ctx.resetTransform();
+  return out;
+}
+
 function timeRange(text: string, previous: number | null): [number, number] {
   const matches = [...text.matchAll(/\b(\d{1,2})\s*[:.]\s*(\d{2})\s*(AM|PM)?\b/gi)];
   if (matches.length !== 2) return fail();
@@ -104,7 +131,7 @@ export async function extractLocalTimetable(file: File, course: string, progress
   let background = 255, count = 0;
   for (let i = 255; i >= 0; i--) { count += hist[i]; if (count >= gray.length * 0.45) { background = i; break; } }
   const threshold = Math.max(55, background - 45);
-  let dark = (x: number, y: number) => gray[y * w + x] < threshold;
+  let dark: (x: number, y: number) => boolean;
   for (let i = 0; i < gray.length; i++) {
     const v = Math.max(0, Math.min(255, (gray[i] - threshold) * 3 + 128));
     image.data[i*4] = image.data[i*4+1] = image.data[i*4+2] = v;
@@ -144,12 +171,15 @@ export async function extractLocalTimetable(file: File, course: string, progress
       if (grids) {
         if (d > 0 && Math.min(grids[d][0].y,grids[d][1].y) < Math.min(grids[d-1][3].y,grids[d-1][2].y)) return fail("Daily table outlines overlap or are out of order.");
         canvas = rectify(original, grids[d]);
-        w=canvas.width; h=canvas.height;
-        const pixels=canvas.getContext("2d")!.getImageData(0,0,w,h).data;
-        dark=(x,y)=>pixels[(y*w+x)*4]<128;
+      } else {
+        const start = Math.max(0, Math.floor(headings[d].y + headings[d].h));
+        const end = d < 5 ? Math.floor(headings[d+1].y) : original.height;
+        canvas = deskewDay(original,start,end);
       }
-      const top = grids ? 0 : Math.max(0, Math.floor(headings[d].y + headings[d].h));
-      const bottom = grids ? h : d < 5 ? Math.floor(headings[d+1].y) : h;
+      w=canvas.width; h=canvas.height;
+      const pixels=canvas.getContext("2d")!.getImageData(0,0,w,h).data;
+      dark=(x,y)=>pixels[(y*w+x)*4]<128;
+      const top = 0, bottom = h;
       const horizontal = runs(bottom-top, j => {
         let n = 0;
         for (let x = 0; x < w; x += 2) if (dark(x,top+j)) n++;

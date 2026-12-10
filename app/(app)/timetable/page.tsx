@@ -656,7 +656,7 @@ export default function TimetablePage() {
       if (cacheDb && globalThis.crypto?.subtle) {
         try {
           const hash = await crypto.subtle.digest("SHA-256", await selectedFile.arrayBuffer());
-          cacheKey = JSON.stringify(["local-ocr-v6", targetCourse.trim().toUpperCase(), Array.from(new Uint8Array(hash)), grids ?? null, selectedColumns ?? null]);
+          cacheKey = JSON.stringify(["local-ocr-v7", targetCourse.trim().toUpperCase(), Array.from(new Uint8Array(hash)), grids ?? null, selectedColumns ?? null]);
           const entry = (await cacheDb.meta.get("localTimetableOcr"))?.value as { key: string; result: OcrExtractionResponse } | undefined;
           if (entry?.key === cacheKey && entry.result?.provider === "local" && Array.isArray(entry.result.slots)) cached = entry.result;
         } catch { /* Cache unavailable: scan normally. */ }
@@ -672,7 +672,7 @@ export default function TimetablePage() {
           }) || json.slots.some(slot => !isTeachingDay(slot.dayOfWeek))) {
         throw new Error("Could not verify all six daily course columns. Your existing timetable has not changed.");
       }
-      if (!cached && cacheDb && cacheKey) {
+      if (!cached && cacheDb && cacheKey && json.slots.every(slot => slot.subjectName.trim())) {
         try { await cacheDb.meta.put({ key: "localTimetableOcr", value: { key: cacheKey, result: json } }); }
         catch { /* Extraction remains usable without cache. */ }
       }
@@ -757,7 +757,8 @@ export default function TimetablePage() {
       setRejectedSlots(rejected);
 
       setImportMessage(
-        `Extracted ${mapped.length} classes for ${json.courseLabel} using local OCR.` +
+        `Read ${mapped.length} class cells for ${json.courseLabel} using local OCR.` +
+          (mapped.some(slot => !slot.subjectName.trim()) ? " Some subjects are unreadable. Fill in or remove the highlighted empty slots before saving." : "") +
           (discarded > 0
             ? ` Excluded ${discarded} duplicate or non-matching entries.`
             : "") +

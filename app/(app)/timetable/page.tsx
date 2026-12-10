@@ -55,6 +55,16 @@ import {
 import type { OcrExtractionResponse, RejectedOcrSlot } from "@/lib/ocr/provider";
 import type { DailyGrid, GridPoint } from "@/lib/ocr/local-timetable";
 
+const MAX_TIMETABLE_IMAGE_BYTES = 20 * 1024 * 1024;
+const TIMETABLE_IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
+
+function validateTimetableImage(file: File): string | null {
+  if (!TIMETABLE_IMAGE_TYPES.has(file.type)) return "Choose a PNG, JPEG or WEBP image.";
+  if (file.size === 0) return "The selected image is empty.";
+  if (file.size > MAX_TIMETABLE_IMAGE_BYTES) return "Image must be 20 MB or smaller.";
+  return null;
+}
+
 const DAYS = [
   { value: 1, short: "Mon", label: "Monday" },
   { value: 2, short: "Tue", label: "Tuesday" },
@@ -621,8 +631,9 @@ export default function TimetablePage() {
       return;
     }
 
-    if (selectedFile.size > 5 * 1024 * 1024) {
-      setImportError("Image must be 5 MB or smaller.");
+    const imageError = validateTimetableImage(selectedFile);
+    if (imageError) {
+      setImportError(imageError);
       return;
     }
 
@@ -645,7 +656,7 @@ export default function TimetablePage() {
       if (cacheDb && globalThis.crypto?.subtle) {
         try {
           const hash = await crypto.subtle.digest("SHA-256", await selectedFile.arrayBuffer());
-          cacheKey = JSON.stringify(["local-ocr-v3", targetCourse.trim().toUpperCase(), Array.from(new Uint8Array(hash)), grids ?? null, selectedColumns ?? null]);
+          cacheKey = JSON.stringify(["local-ocr-v4", targetCourse.trim().toUpperCase(), Array.from(new Uint8Array(hash)), grids ?? null, selectedColumns ?? null]);
           const entry = (await cacheDb.meta.get("localTimetableOcr"))?.value as { key: string; result: OcrExtractionResponse } | undefined;
           if (entry?.key === cacheKey && entry.result?.provider === "local" && Array.isArray(entry.result.slots)) cached = entry.result;
         } catch { /* Cache unavailable: scan normally. */ }
@@ -1505,7 +1516,7 @@ export default function TimetablePage() {
 
             <div>
               <FieldLabel htmlFor="tt-image-file">
-                Timetable image (PNG, JPEG, WEBP, max 5 MB)
+                Timetable image (PNG, JPEG, WEBP, max 20 MB)
               </FieldLabel>
 
               <Input
@@ -1517,9 +1528,17 @@ export default function TimetablePage() {
                   const file = event.target.files?.[0] ?? null;
 
                   clearExtractionResults();
-                  setSelectedFile(file);
                   setManualGrid(false);
                   setGridPoints([]);
+                  const imageError = file ? validateTimetableImage(file) : null;
+                  if (imageError) {
+                    setSelectedFile(null);
+                    setPreviewUrl(null);
+                    setImportError(imageError);
+                    event.currentTarget.value = "";
+                    return;
+                  }
+                  setSelectedFile(file);
 
                   setPreviewUrl(
                     file ? URL.createObjectURL(file) : null

@@ -311,22 +311,7 @@ export default function TimetablePage() {
     React.useState<File | null>(null);
 
   const [courseLabel, setCourseLabel] = React.useState("");
-  const [cropPoints,setCropPoints]=React.useState<CropPoint[]>([]);
-  const [isolatedFile,setIsolatedFile]=React.useState<File|null>(null);
-  const [isolatedUrl,setIsolatedUrl]=React.useState<string|null>(null);
-  const [cropConfirmed,setCropConfirmed]=React.useState(false);
-  const [preparingCrop,setPreparingCrop]=React.useState(false);
-  React.useEffect(()=>()=>{if(isolatedUrl)URL.revokeObjectURL(isolatedUrl);},[isolatedUrl]);
-  function resetCrop(points:CropPoint[]=[]){
-    setCropPoints(points);setIsolatedFile(null);setIsolatedUrl(null);setCropConfirmed(false);
-  }
-  async function prepareCrop(){
-    if(!selectedFile||preparingCrop)return;
-    setPreparingCrop(true);setImportError(null);
-    try{const file=await isolateCourseColumns(selectedFile,cropPoints);setIsolatedFile(file);setIsolatedUrl(URL.createObjectURL(file));setCropConfirmed(false); }
-    catch(error){setImportError(error instanceof Error?error.message:"Could not isolate columns.");}
-    finally{setPreparingCrop(false);}
-  }
+  const [extractionStage,setExtractionStage]=React.useState("");
 
   const [importedCourseLabel, setImportedCourseLabel] =
     React.useState("");
@@ -469,7 +454,6 @@ export default function TimetablePage() {
     clearExtractionResults();
     setSelectedFile(null);
     setPreviewUrl(null);
-    resetCrop();
 
     setCourseLabel(
       (previous) => previous || profile?.course?.trim() || ""
@@ -484,7 +468,6 @@ export default function TimetablePage() {
     setImportOpen(false);
     setSelectedFile(null);
     setPreviewUrl(null);
-    resetCrop();
     clearExtractionResults();
   }
 
@@ -727,18 +710,27 @@ export default function TimetablePage() {
       return;
     }
 
-    if(!isolatedFile || !cropConfirmed){
-      setImportError("Preview and confirm the isolated TIME and course columns before extraction.");
-      return;
-    }
     clearExtractionResults();
     extractInFlight.current = true;
     setExtracting(true);
 
     try {
+      setExtractionStage("AI is locating your exact course column in all six days...");
+      const prepared=await prepareAiImage(selectedFile);
+      const locateForm=new FormData();
+      locateForm.append("image",prepared);
+      locateForm.append("courseLabel",targetCourse);
+      locateForm.append("mode","locate");
+      const locationRes=await accountFetch("/api/timetable/import-image",{method:"POST",body:locateForm});
+      const location=await locationRes.json().catch(()=>null);
+      if(!locationRes.ok||!Array.isArray(location?.days)||location.days.length!==6) throw new Error(location?.error??"AI could not locate your exact course columns.");
+      const points:CropPoint[]=location.days.flatMap((day:{timeBox:number[];courseBox:number[]})=>[day.timeBox,day.courseBox].flatMap(box=>[{x:box[1]/1000,y:box[0]/1000},{x:box[3]/1000,y:box[2]/1000}]));
+      // Crop the exact prepared image used for localization, not a differently oriented original.
+      const isolated=await isolateCourseColumns(prepared,points);
+      setExtractionStage("Reading only your isolated course and TIME columns...");
       const formData = new FormData();
 
-      formData.append("image", isolatedFile);
+      formData.append("image", isolated);
       formData.append("courseLabel", targetCourse);
 
       const res = await accountFetch(
@@ -1526,7 +1518,7 @@ export default function TimetablePage() {
       <Dialog
         open={importOpen}
         onOpenChange={(open) => {
-          if (extractInFlight.current || preparingCrop) return;
+          if (extractInFlight.current) return;
 
           if (open) {
             setImportOpen(true);
@@ -1588,12 +1580,11 @@ export default function TimetablePage() {
                 placeholder="e.g. BCA-4"
                 value={courseLabel}
                 maxLength={80}
-                disabled={extracting || preparingCrop}
+                disabled={extracting}
                 autoComplete="off"
                 onChange={(event) => {
                   setCourseLabel(event.target.value);
-                  resetCrop();
-                  clearExtractionResults();
+                                clearExtractionResults();
                 }}
                 className="h-11 text-base font-semibold"
               />
@@ -1618,14 +1609,13 @@ export default function TimetablePage() {
                 id="tt-image-file"
                 type="file"
                 accept="image/png,image/jpeg,image/webp"
-                disabled={extracting || preparingCrop}
+                disabled={extracting}
                 onChange={(event) => {
                   const file = event.target.files?.[0] ?? null;
 
                   clearExtractionResults();
                   setSelectedFile(file);
-                  resetCrop();
-
+              
                   setPreviewUrl(
                     file ? URL.createObjectURL(file) : null
                   );
@@ -1636,36 +1626,10 @@ export default function TimetablePage() {
             {/* Only the confirmed isolated columns are sent to AI. */}
 
             {previewUrl && extractedSlots.length===0 && (
-              <div className="space-y-2 rounded-xl border p-3">
-                <p className="text-sm font-semibold">Select only TIME and {courseLabel || "your course"} columns</p>
-                <p className="text-xs text-slate-500">Use a straight photo. Include the printed header and every time row. Tap top-left and bottom-right of TIME, then top-left and bottom-right of your course. Repeat for all six days. Do not include adjacent subjects.</p>
-                <p className="text-sm font-medium">{cropPoints.length===24?"All columns selected":DAYS[Math.floor(cropPoints.length/4)].label+": "+["TIME top-left","TIME bottom-right","Course top-left","Course bottom-right"][cropPoints.length%4]}</p>
-                <div className="max-h-[55vh] overflow-auto rounded border">
-                  <div className="relative w-full">
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img src={previewUrl} alt="Select timetable columns" className="block w-full cursor-crosshair" onClick={event=>{
-                      if(extracting||preparingCrop||cropPoints.length>=24)return;
-                      const r=event.currentTarget.getBoundingClientRect();
-                      resetCrop([...cropPoints,{x:(event.clientX-r.left)/r.width,y:(event.clientY-r.top)/r.height}]);
-                    }}/>
-                    <svg viewBox="0 0 1000 1000" preserveAspectRatio="none" className="pointer-events-none absolute inset-0 h-full w-full" aria-hidden="true">
-                      {cropPoints.map((p,i)=>i%2===0?<circle key={i} cx={p.x*1000} cy={p.y*1000} r="4" fill="#10b981"/>:<rect key={i} x={Math.min(p.x,cropPoints[i-1].x)*1000} y={Math.min(p.y,cropPoints[i-1].y)*1000} width={Math.abs(p.x-cropPoints[i-1].x)*1000} height={Math.abs(p.y-cropPoints[i-1].y)*1000} fill={i%4===1?"#0ea5e9":"#10b981"} fillOpacity=".18" stroke={i%4===1?"#0ea5e9":"#10b981"} strokeWidth="2"/>)}
-                    </svg>
-                  </div>
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  <Button type="button" variant="outline" disabled={extracting||preparingCrop||!cropPoints.length} onClick={()=>resetCrop(cropPoints.slice(0,-1))}>Undo</Button>
-                  <Button type="button" variant="outline" disabled={extracting||preparingCrop} onClick={()=>resetCrop()}>Reset</Button>
-                  <Button type="button" disabled={extracting||preparingCrop||cropPoints.length!==24} onClick={()=>void prepareCrop()}>{preparingCrop?"Preparing...":"Preview isolated columns"}</Button>
-                </div>
-                {isolatedUrl && (
-                  <div className="space-y-2">
-                    <p className="text-sm font-medium">This is the only image AI will receive</p>
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img src={isolatedUrl} alt="Isolated TIME and course columns" className="w-full rounded border"/>
-                    <label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={cropConfirmed} disabled={extracting} onChange={event=>setCropConfirmed(event.target.checked)}/>I checked all six days, exact printed course headers, aligned time rows and no neighboring subjects.</label>
-                  </div>
-                )}
+              <div className="rounded-xl border p-2">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={previewUrl} alt="Selected timetable preview" className="max-h-52 w-full object-contain rounded-lg"/>
+                <p className="mt-2 text-xs text-slate-500">AI automatically locates your course and TIME columns before extracting classes.</p>
               </div>
             )}
 
@@ -1674,7 +1638,6 @@ export default function TimetablePage() {
                 size="lg"
                 disabled={
                   !selectedFile ||
-                  !isolatedFile || !cropConfirmed || preparingCrop ||
                   !courseLabel.trim() ||
                   extracting ||
                   !isOnline
@@ -1698,7 +1661,7 @@ export default function TimetablePage() {
 
               <Button
                 variant="outline"
-                disabled={extracting || preparingCrop}
+                disabled={extracting}
                 onClick={() => {
                   closeImageImport();
                   openTimetableEditor();
@@ -1715,7 +1678,7 @@ export default function TimetablePage() {
                 role="status"
                 className="text-xs text-slate-500 dark:text-slate-400"
               >
-                Reading your course column and validating class timings...
+                {extractionStage || "Preparing timetable image..."}
               </p>
             )}
 

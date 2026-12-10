@@ -107,7 +107,7 @@ function timeRange(text: string, previous: number | null): [number, number] {
 const hhmm = (n: number) => String(Math.floor(n / 60)).padStart(2, "0") + ":" + String(n % 60).padStart(2, "0");
 
 /** Strict local attempt. Unverified grids are rejected; no external AI service is used. */
-export async function extractLocalTimetable(file: File, course: string, progress?: (message: string) => void, grids?: DailyGrid[]): Promise<OcrExtractionResponse> {
+export async function extractLocalTimetable(file: File, course: string, progress?: (message: string) => void, grids?: DailyGrid[], selectedColumns?: number[]): Promise<OcrExtractionResponse> {
   const { createWorker, PSM } = await import("tesseract.js");
   const bitmap = await createImageBitmap(file);
   let canvas = document.createElement("canvas");
@@ -200,7 +200,8 @@ export async function extractLocalTimetable(file: File, course: string, progress
         return { text: normalize(ws.map(v=>v.text).join(" ")), confidence: Math.min(...ws.map(v=>v.confidence)) };
       });
       if (labels[0].text !== "TIME" || labels[0].confidence < 70) return fail();
-      const matches = labels.flatMap((v,i) => v.text === normalize(course) && v.confidence >= 80 ? [i] : []);
+      const selectedX = selectedColumns?.[d];
+      const matches = selectedX !== undefined ? vertical.slice(0,-1).flatMap((x,i) => selectedX*w > x && selectedX*w < vertical[i+1] ? [i] : []) : labels.flatMap((v,i) => v.text === normalize(course) && v.confidence >= 80 ? [i] : []);
       if (matches.length !== 1 || matches[0] === 0) return fail(DAYS[d] + ": exact course header " + course + " could not be verified. Check the table outline or use a clearer image.");
       const col = matches[0];
       const pad = 3;

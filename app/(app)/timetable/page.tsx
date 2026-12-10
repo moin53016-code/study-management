@@ -53,6 +53,7 @@ import {
 } from "@/lib/dates/timezone";
 
 import type { RejectedOcrSlot } from "@/lib/ocr/provider";
+import type { DailyGrid, GridPoint } from "@/lib/ocr/local-timetable";
 
 const DAYS = [
   { value: 1, short: "Mon", label: "Monday" },
@@ -222,6 +223,8 @@ export default function TimetablePage() {
   const [selectedFile, setSelectedFile] =
     React.useState<File | null>(null);
 
+  const [manualGrid, setManualGrid] = React.useState(false);
+  const [gridPoints, setGridPoints] = React.useState<GridPoint[]>([]);
   const [courseLabel, setCourseLabel] = React.useState("");
 
   const [importedCourseLabel, setImportedCourseLabel] =
@@ -364,6 +367,8 @@ export default function TimetablePage() {
 
     clearExtractionResults();
     setSelectedFile(null);
+    setManualGrid(false);
+    setGridPoints([]);
     setPreviewUrl(null);
 
     setCourseLabel(
@@ -378,6 +383,8 @@ export default function TimetablePage() {
 
     setImportOpen(false);
     setSelectedFile(null);
+    setManualGrid(false);
+    setGridPoints([]);
     setPreviewUrl(null);
     clearExtractionResults();
   }
@@ -609,6 +616,11 @@ export default function TimetablePage() {
       return;
     }
 
+    if (manualGrid && gridPoints.length !== 24) {
+      setImportError("Outline all six daily tables first.");
+      return;
+    }
+
     if (selectedFile.size > 5 * 1024 * 1024) {
       setImportError("Image must be 5 MB or smaller.");
       return;
@@ -620,7 +632,8 @@ export default function TimetablePage() {
 
     try {
       const { extractLocalTimetable } = await import("@/lib/ocr/local-timetable");
-      const json = await extractLocalTimetable(selectedFile, targetCourse, setImportMessage);
+      const grids = manualGrid ? DAYS.map((_, i) => gridPoints.slice(i*4, i*4+4) as DailyGrid) : undefined;
+      const json = await extractLocalTimetable(selectedFile, targetCourse, setImportMessage, grids);
 
       if (
         typeof json.courseLabel !== "string" ||
@@ -1484,6 +1497,8 @@ export default function TimetablePage() {
 
                   clearExtractionResults();
                   setSelectedFile(file);
+                  setManualGrid(false);
+                  setGridPoints([]);
 
                   setPreviewUrl(
                     file ? URL.createObjectURL(file) : null
@@ -1495,6 +1510,44 @@ export default function TimetablePage() {
             {/* Hide large preview after successful extraction. */}
 
             {previewUrl && extractedSlots.length === 0 && (
+              <div className="space-y-2">
+                <Button type="button" variant="outline" disabled={extracting} onClick={() => { setManualGrid(v => !v); setGridPoints([]); setImportError(null); }}>
+                  {manualGrid ? "Use automatic detection" : "Outline daily tables manually"}
+                </Button>
+                {manualGrid && (
+                  <>
+                    <p className="text-sm font-medium">{gridPoints.length === 24 ? "All six tables outlined" : DAYS[Math.floor(gridPoints.length / 4)].label + ": select " + ["top-left", "top-right", "bottom-right", "bottom-left"][gridPoints.length % 4]}</p>
+                    <p className="text-xs text-slate-500">Tap the four outer grid corners, starting at the TIME header row and ending at the final time row. Do not include the day title. Repeat Monday through Saturday. The exact course header is still checked by OCR.</p>
+                    <div className="max-h-[55vh] overflow-auto rounded-lg border">
+                      <div className="relative w-full">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img src={previewUrl} alt="Outline the six timetable grids" className="block w-full cursor-crosshair" onClick={event => {
+                          if (extracting || gridPoints.length >= 24) return;
+                          const rect = event.currentTarget.getBoundingClientRect();
+                          const point = { x:(event.clientX-rect.left)/rect.width, y:(event.clientY-rect.top)/rect.height };
+                          setGridPoints(previous => previous.length < 24 ? [...previous, point] : previous);
+                        }} />
+                        <svg className="pointer-events-none absolute inset-0 h-full w-full" viewBox="0 0 1000 1000" preserveAspectRatio="none" aria-hidden="true">
+                          {DAYS.map((day,i) => {
+                            const points = gridPoints.slice(i*4,i*4+4);
+                            return <g key={day.value}>
+                              {points.length === 4 && <polygon points={points.map(p => (p.x*1000)+","+(p.y*1000)).join(" ")} fill="#10b981" fillOpacity=".12" stroke="#10b981" strokeWidth="2" vectorEffect="non-scaling-stroke"/>}
+                              {points.map((p,j) => <circle key={j} cx={p.x*1000} cy={p.y*1000} r="5" fill="#10b981" stroke="white" strokeWidth="1"/>)}
+                            </g>;
+                          })}
+                        </svg>
+                      </div>
+                    </div>
+                    <div className="flex gap-2">
+                      <Button type="button" variant="outline" disabled={extracting || !gridPoints.length} onClick={() => setGridPoints(p => p.slice(0,-1))}>Undo point</Button>
+                      <Button type="button" variant="outline" disabled={extracting || !gridPoints.length} onClick={() => setGridPoints([])}>Reset</Button>
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
+
+            {previewUrl && !manualGrid && extractedSlots.length === 0 && (
               <div className="rounded-xl border border-slate-200 bg-slate-50 p-2 dark:border-slate-800 dark:bg-slate-950/50">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
@@ -1511,6 +1564,7 @@ export default function TimetablePage() {
                 disabled={
                   !selectedFile ||
                   !courseLabel.trim() ||
+                  (manualGrid && gridPoints.length !== 24) ||
                   extracting
                 }
                 onClick={() => void handleExtractImage()}

@@ -248,6 +248,15 @@ export async function extractLocalTimetable(file: File, course: string, progress
         return n >= (b-a-4)*0.85;
       });
       if (vertical.length < 3 || vertical.length > 30 || vertical.some((v,i) => i > 0 && v-vertical[i-1] < 15)) return fail();
+      // Cross-check global row detection against the TIME column, where
+      // each printed period must have its own separator.
+      const left=vertical[0]+4, right=vertical[1]-4;
+      const timeRules=runs(h,y=>{
+        let hits=0;
+        for(let x=left;x<right;x++) if(dark(x,y)) hits++;
+        return hits>=0.8*(right-left);
+      });
+      if(timeRules.some(y=>y>=a && !horizontal.some(rule=>Math.abs(rule-y)<=4))) return fail(DAYS[d]+": a time row separator could not be matched to the grid.");
       const header = await read(vertical[0]+2,a+2,vertical[vertical.length-1]-vertical[0]-4,b-a-4,PSM.SPARSE_TEXT);
       const labels = vertical.slice(0,-1).map((x,i) => {
         const ws = header.words.filter(v => v.x+v.w/2 > x && v.x+v.w/2 < vertical[i+1]);
@@ -298,7 +307,7 @@ export async function extractLocalTimetable(file: File, course: string, progress
         const cell = await read(x,y+pad,cw,ch,PSM.SINGLE_BLOCK);
         const subject = cell.text.replace(/\s+/g," ").trim();
         if (cell.confidence < 65 || !/^[A-Z0-9][A-Z0-9 .&/()_-]{1,79}$/i.test(subject)) return fail(DAYS[d] + ": unreadable class at " + hhmm(start) + ". Use a sharper image.");
-        const batchMatch=subject.match(/\b(?:BATCH|B)\s*[-:]?\s*([A-Z]|[1-9][0-9]?)\b/i);
+        const batchMatch=subject.match(/\bBATCH\s*[-:]?\s*([A-Z]|[1-9][0-9]?)\b/i);
         const batchSection=batchMatch ? batchMatch[1].toUpperCase() : null;
         const practical = /\bLAB\b|\bPRACTICAL\b/i.test(subject);
         const last = slots[slots.length-1];

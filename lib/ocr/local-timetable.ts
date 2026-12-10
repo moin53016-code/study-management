@@ -30,6 +30,34 @@ function fail(message = "Local OCR could not verify the complete timetable grid.
 export type GridPoint = { x: number; y: number };
 export type DailyGrid = [GridPoint, GridPoint, GridPoint, GridPoint];
 
+// Invert the same bilinear mapping used by rectify, rather than assuming
+// the selected header lies on a horizontal top edge.
+export function gridColumnPosition(grid: DailyGrid, point: GridPoint): number {
+  const [a,b,c,d] = grid;
+  let u=0.5, v=0.1;
+  for(let i=0;i<12;i++) {
+    const x=(1-v)*((1-u)*a.x+u*b.x)+v*((1-u)*d.x+u*c.x)-point.x;
+    const y=(1-v)*((1-u)*a.y+u*b.y)+v*((1-u)*d.y+u*c.y)-point.y;
+    if(Math.hypot(x,y)<1e-7) break;
+    const xu=(1-v)*(b.x-a.x)+v*(c.x-d.x), yu=(1-v)*(b.y-a.y)+v*(c.y-d.y);
+    const xv=(1-u)*(d.x-a.x)+u*(c.x-b.x), yv=(1-u)*(d.y-a.y)+u*(c.y-b.y);
+    const det=xu*yv-xv*yu;
+    if(Math.abs(det)<1e-10) return fail("Invalid table outline.");
+    u-=(x*yv-y*xv)/det; v-=(xu*y-yu*x)/det;
+  }
+  if(!Number.isFinite(u)||!Number.isFinite(v)||u<=0||u>=1||v<0||v>1) return fail("Select a course header inside the table.");
+  return u;
+}
+
+async function withDeadline<T>(task: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([task,new Promise<never>((_,reject)=>{
+      timer=setTimeout(()=>reject(new Error("Local OCR timed out. Try a clearer image or manual table selection.")),Math.max(1,ms));
+    })]);
+  } finally { if(timer!==undefined) clearTimeout(timer); }
+}
+
 /** Rectify a manually outlined table, using normalized image coordinates. */
 function rectify(source: HTMLCanvasElement, corners: DailyGrid): HTMLCanvasElement {
   const [tl,tr,br,bl] = corners.map(p => ({ x:p.x*source.width, y:p.y*source.height }));
@@ -111,6 +139,10 @@ export async function extractLocalTimetable(file: File, course: string, progress
   const { createWorker, PSM } = await import("tesseract.js");
   progress?.("Preparing image locally...");
   const bitmap = await createImageBitmap(file);
+  if(bitmap.width*bitmap.height>48_000_000) {
+    bitmap.close();
+    return fail("Image resolution exceeds 48 megapixels. Resize the photo before importing.");
+  }
   let canvas = document.createElement("canvas");
   // Preserve more small timetable text on high-resolution photos while
   // bounding the working canvas to 8 million pixels (about 32 MB RGBA).
@@ -148,8 +180,15 @@ export async function extractLocalTimetable(file: File, course: string, progress
   }
   ctx.putImageData(image, 0, 0);
   progress?.("Loading local OCR engine...");
-  const worker = await createWorker("eng");
   const deadline = Date.now() + 180000;
+  const pendingWorker = createWorker("eng");
+  let worker: Awaited<typeof pendingWorker>;
+  try { worker = await withDeadline(pendingWorker, 45000); }
+  catch(error) {
+    void pendingWorker.then(w=>w.terminate()).catch(()=>undefined);
+    original.width=original.height=0;
+    throw error;
+  }
   try {
     async function read(x: number, y: number, width: number, height: number, mode: typeof PSM[keyof typeof PSM]) {
       if (Date.now() > deadline || width < 5 || height < 5) return fail();
@@ -161,9 +200,9 @@ export async function extractLocalTimetable(file: File, course: string, progress
       if (!c) return fail();
       c.fillStyle = "white"; c.fillRect(0, 0, crop.width, crop.height);
       c.drawImage(canvas, x, y, width, height, 6, 6, width * zoom, height * zoom);
-      await worker.setParameters({ tessedit_pageseg_mode: mode });
       try {
-        const { data } = await worker.recognize(crop, {}, { text: true, tsv: true });
+        await withDeadline(worker.setParameters({ tessedit_pageseg_mode: mode }), deadline-Date.now());
+        const { data } = await withDeadline(worker.recognize(crop, {}, { text: true, tsv: true }), deadline-Date.now());
         return { text: data.text.trim(), confidence: data.confidence, words: words(data.tsv ?? "").map(v => ({...v, x: x + (v.x-6)/zoom, y: y+(v.y-6)/zoom, w:v.w/zoom,h:v.h/zoom})) };
       } finally { crop.width = crop.height = 0; }
     }
@@ -199,6 +238,8 @@ export async function extractLocalTimetable(file: File, course: string, progress
         return n >= w * 0.30;
       }).map(y => y+top);
       if (horizontal.length < 5 || horizontal.length > 24) return fail();
+      // Require continuous outer table edges across every detected row.
+      // Missing horizontal separators must not silently combine class cells.
       const [a,b] = horizontal;
       if (b-a < 8) return fail();
       const vertical = runs(w, x => {
@@ -222,10 +263,15 @@ export async function extractLocalTimetable(file: File, course: string, progress
       // or a substring match from the full header OCR.
       const exactHeader = await read(vertical[col]+pad,a+pad,vertical[col+1]-vertical[col]-2*pad,b-a-2*pad,PSM.SINGLE_LINE);
       if (normalize(exactHeader.text) !== normalize(course) || exactHeader.confidence < 70) return fail(DAYS[d] + ": selected course header could not be confirmed.");
+      const outerEdge = (x:number,y:number,end:number) => {
+        let hits=0;
+        for(let yy=y+3;yy<end-3;yy++) if([-3,-2,-1,0,1,2,3].some(dx=>x+dx>=0&&x+dx<w&&dark(x+dx,yy))) hits++;
+        return hits/Math.max(1,end-y-6)>=0.7;
+      };
       let previous: number | null = null;
       for (let i = 1; i < horizontal.length-1; i++) {
         const y = horizontal[i], end = horizontal[i+1];
-        if (end-y < 10) return fail();
+        if (end-y < 10 || !outerEdge(vertical[0],y,end) || !outerEdge(vertical[vertical.length-1],y,end)) return fail(DAYS[d]+": incomplete row boundaries.");
         const time = await read(vertical[0]+pad,y+pad,vertical[1]-vertical[0]-2*pad,end-y-2*pad,PSM.SINGLE_BLOCK);
         if (time.confidence < 65) return fail();
         const [start,finish] = parseLocalTimeRange(time.text,previous);
@@ -252,17 +298,19 @@ export async function extractLocalTimetable(file: File, course: string, progress
         const cell = await read(x,y+pad,cw,ch,PSM.SINGLE_BLOCK);
         const subject = cell.text.replace(/\s+/g," ").trim();
         if (cell.confidence < 65 || !/^[A-Z0-9][A-Z0-9 .&/()_-]{1,79}$/i.test(subject)) return fail(DAYS[d] + ": unreadable class at " + hhmm(start) + ". Use a sharper image.");
+        const batchMatch=subject.match(/\b(?:BATCH|B)\s*[-:]?\s*([A-Z]|[1-9][0-9]?)\b/i);
+        const batchSection=batchMatch ? batchMatch[1].toUpperCase() : null;
         const practical = /\bLAB\b|\bPRACTICAL\b/i.test(subject);
         const last = slots[slots.length-1];
-        if (practical && last?.dayOfWeek === d+1 && last.subjectName === subject && last.endTime === hhmm(start)) last.endTime = hhmm(finish);
-        else slots.push({ subjectName: subject, dayOfWeek:d+1, startTime:hhmm(start), endTime:hhmm(finish), classType:practical?"practical":"theory", room:null,batchSection:null,uncertain:true,note:"Local OCR: compare this subject and time with the original image." });
+        if (practical && last?.dayOfWeek === d+1 && last.subjectName === subject && last.batchSection === batchSection && last.endTime === hhmm(start)) last.endTime = hhmm(finish);
+        else slots.push({ subjectName: subject, dayOfWeek:d+1, startTime:hhmm(start), endTime:hhmm(finish), classType:practical?"practical":"theory", room:null,batchSection,uncertain:true,note:"Local OCR: compare this subject and time with the original image." });
       }
       if (previous === null) return fail();
     }
     if (!slots.length) return fail();
-    return { configured:true,provider:"local",courseLabel:normalize(course),slots,discardedCount:0,invalidCount:0,rejectedSlots:[],batchesDetected:[],warnings:[] };
+    return { configured:true,provider:"local",courseLabel:normalize(course),slots,discardedCount:0,invalidCount:0,rejectedSlots:[],batchesDetected:[...new Set(slots.flatMap(slot=>slot.batchSection ? [slot.batchSection] : []))],warnings:[] };
   } finally {
-    try { await worker.terminate(); }
+    try { await withDeadline(worker.terminate(), 3000).catch(()=>undefined); }
     finally {
       canvas.width = canvas.height = 0;
       original.width = original.height = 0;

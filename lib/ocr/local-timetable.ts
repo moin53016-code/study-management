@@ -205,7 +205,8 @@ export async function extractLocalTimetable(file: File, course: string, progress
   }
   try {
     async function read(x: number, y: number, width: number, height: number, mode: typeof PSM[keyof typeof PSM]) {
-      if (Date.now() > deadline || width < 5 || height < 5) return fail();
+      if (Date.now() > deadline) return fail("Local OCR reached the four-minute processing limit.");
+      if (width < 5 || height < 5) return fail("Detected OCR cell is too small to read.");
       const crop = document.createElement("canvas");
       const zoom = Math.max(1, Math.min(3, 100 / height));
       crop.width = Math.ceil(width * zoom) + 12;
@@ -243,6 +244,7 @@ export async function extractLocalTimetable(file: File, course: string, progress
     for (let d = 0; d < 6; d++) {
       const checkpoint=slots.length;
       let lastError: unknown;
+      const failures:string[]=[];
       for(let attempt=0;attempt<3;attempt++) {
       try {
       progress?.("Reading "+DAYS[d]+" (attempt "+(attempt+1)+"/3)...");
@@ -372,12 +374,13 @@ export async function extractLocalTimetable(file: File, course: string, progress
       } catch(error) {
         slots.length=checkpoint;
         lastError=error;
+        failures.push(error instanceof Error ? error.message : String(error));
         if(Date.now()>=deadline) throw error;
       }
       }
-      if(lastError) throw lastError;
+      if(lastError) return fail(DAYS[d]+" failed after 3 attempts: "+[...new Set(failures)].join(" | "));
     }
-    if (!slots.length) return fail();
+    if (!slots.length) return fail("All six grids were read, but no class cells were detected for "+course+".");
     return { configured:true,provider:"local",courseLabel:normalize(course),dayCoverage,slots,discardedCount:0,invalidCount:0,rejectedSlots:[],batchesDetected:[...new Set(slots.flatMap(slot=>slot.batchSection ? [slot.batchSection] : []))],warnings:[] };
   } finally {
     try { await withDeadline(worker.terminate(), 3000).catch(()=>undefined); }

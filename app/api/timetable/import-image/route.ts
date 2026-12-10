@@ -10,6 +10,7 @@ import { privateHeaders } from "@/lib/auth/account-binding";
 import {
   courseLabelSchema,
   extractTimetableFromImage,
+  locateTimetableColumns,
   OcrProviderError,
 } from "@/lib/ocr/provider";
 
@@ -110,6 +111,10 @@ export async function POST(req: NextRequest) {
     const base64Image = Buffer.from(arrayBuffer)
       .toString("base64");
 
+    if(formData.get("mode")==="locate") {
+      const result=await locateTimetableColumns({base64Image,mimeType:file.type,courseLabel:courseResult.data});
+      return NextResponse.json(result,{headers});
+    }
     const result = await extractTimetableFromImage({
       base64Image,
       mimeType: file.type,

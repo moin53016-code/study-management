@@ -289,6 +289,7 @@ export default function TodayPage() {
 
   return (
     <div className="space-y-5">
+      <AcademicDetailsNotice semesterId={activeId!} />
 
       {/* Dashboard Header */}
 
@@ -654,4 +655,12 @@ export default function TodayPage() {
       </div>
     </div>
   );
+}
+function AcademicDetailsNotice({semesterId}:{semesterId:string}){
+ const {accountFetch,isOnline}=useAppData();
+ const [needed,N]=React.useState(false),[department,D]=React.useState(""),[course,C]=React.useState(""),[semester,S]=React.useState(""),[batch,B]=React.useState(""),[busy,U]=React.useState(false),[error,E]=React.useState("");
+ React.useEffect(()=>{N(false);if(!isOnline)return;let alive=true;accountFetch("/api/semesters/academic",{cache:"no-store"}).then(async r=>{if(r.ok){const d=await r.json();if(alive)N(d.needsAcademicDetails===true);}}).catch(()=>{});return()=>{alive=false;};},[semesterId,isOnline,accountFetch]);
+ if(!needed)return null;
+ async function submit(e:React.FormEvent){e.preventDefault();if(busy||!isOnline)return;U(true);E("");try{const r=await accountFetch("/api/semesters/academic",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({department,course,semester:Number(semester),batch})});const d=await r.json();if(!r.ok)throw new Error(d.error??"Unable to save details");N(false);}catch(e){E(e instanceof Error?e.message:"Unable to save details");}finally{U(false);}}
+ return <Card><CardContent className="space-y-3 p-4"><h2 className="font-semibold">Confirm your academic details</h2><p className="text-sm text-slate-500">Your current semester, timetable and attendance will remain unchanged. Official timetable linking requires a separate safe reconciliation.</p><form className="space-y-3" onSubmit={submit}><div className="grid grid-cols-2 gap-3"><label className="text-sm">Department<input required maxLength={24} className="block w-full rounded border bg-transparent p-2" placeholder="IT" value={department} onChange={e=>D(e.target.value.toUpperCase())}/></label><label className="text-sm">Course<input required maxLength={24} className="block w-full rounded border bg-transparent p-2" placeholder="BCA" value={course} onChange={e=>C(e.target.value.toUpperCase())}/></label><label className="text-sm">Semester<select required className="block w-full rounded border bg-transparent p-2" value={semester} onChange={e=>S(e.target.value)}><option value="">Select</option>{Array.from({length:8},(_,i)=><option key={i+1}>{i+1}</option>)}</select></label><label className="text-sm">Batch<select required className="block w-full rounded border bg-transparent p-2" value={batch} onChange={e=>B(e.target.value)}><option value="">Select</option><option>A</option><option>B</option></select></label></div>{error&&<p role="alert" className="text-sm text-red-600">{error}</p>}<button disabled={busy||!isOnline} className="rounded bg-indigo-600 px-4 py-2 text-sm text-white" type="submit">{busy?"Saving…":"Save academic details"}</button></form></CardContent></Card>;
 }

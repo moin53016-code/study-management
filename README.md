@@ -23,7 +23,7 @@ Neon Auth, Neon PostgreSQL and Dexie.
 - Web Push notifications and class reminders
 - CSV and PDF reports
 - JSON and encrypted backup and restore
-- Optional timetable image OCR
+- Official timetable synchronization through a restricted read-only connection
 - Optional public holiday suggestions
 
 Account deletion remains temporarily disabled until
@@ -182,11 +182,8 @@ system restrictions and browser permissions.
 
 ## Optional Integrations
 
-Timetable OCR (images up to 20 MB selected; larger than 3 MB are compressed in the browser before upload; images are sent to the configured provider and are not stored in the application database):
-
-- none
-- gemini
-- openai
+Official timetables are published in the separate admin application.
+Set `OFFICIAL_TIMETABLE_DATABASE_URL` to the dedicated `study_official_reader` connection. Keep it server-only and separate from `DATABASE_URL`. Student-side manual timetable editing remains available.
 
 Holiday suggestions:
 

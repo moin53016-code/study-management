@@ -157,18 +157,6 @@ export const pushSubscriptionSchema = z.object({
   userAgent: z.string().max(300).optional(),
 });
 
-export const ocrExtractedSlotSchema = z.object({
-  subjectName: z.string().trim().min(1),
-  dayOfWeek: z.number().int().min(0).max(6),
-  startTime: timeStringSchema,
-  endTime: timeStringSchema,
-  room: z.string().trim().optional().nullable(),
-  classType: z.enum(["theory", "practical"]).default("theory"),
-  batchSection: z.string().trim().optional().nullable(),
-  uncertain: z.boolean().default(false),
-  note: z.string().optional().nullable(),
-});
-
 export const backupPayloadSchema = z.object({
   format: z.literal("study-management-backup"),
   schemaVersion: z.literal(1),

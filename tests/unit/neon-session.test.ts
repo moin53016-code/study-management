@@ -27,6 +27,14 @@ vi.mock("@/lib/auth/server", () => ({
 const mockReadSession =
   vi.mocked(readFreshNeonSession);
 
+const { mockProfileQuery } = vi.hoisted(() => ({
+  mockProfileQuery: vi.fn(),
+}));
+
+vi.mock("@/lib/db/client", () => ({
+  getDb: () => ({ query: mockProfileQuery }),
+}));
+
 const NOW = new Date(
   "2026-01-01T10:00:00.000Z"
 );
@@ -233,6 +241,7 @@ describe("Neon session validation", () => {
 describe("Neon server authentication guard", () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    mockProfileQuery.mockResolvedValue({ rows: [{ enabled: true }] });
 
     vi.stubEnv(
       "NEON_AUTH_BASE_URL",
@@ -267,6 +276,50 @@ describe("Neon server authentication guard", () => {
     expect(
       mockReadSession
     ).toHaveBeenCalledTimes(1);
+    expect(mockProfileQuery).toHaveBeenCalledTimes(1);
+    expect(mockProfileQuery).toHaveBeenCalledWith(
+      "SELECT enabled FROM profiles WHERE auth_user_id=$1",
+      ["neon-user-123"]
+    );
+  });
+
+  it("rejects a deactivated student with a valid session", async () => {
+    mockReadSession.mockResolvedValue({
+      data: createValidSession(),
+      error: null,
+    } as unknown as Awaited<ReturnType<typeof readFreshNeonSession>>);
+    mockProfileQuery.mockResolvedValueOnce({ rows: [{ enabled: false }] });
+
+    await expect(requireNeonAuthenticatedUser()).rejects.toMatchObject({
+      statusCode: 403,
+      code: "ACCOUNT_DEACTIVATED",
+    });
+    expect(mockProfileQuery).toHaveBeenCalledTimes(1);
+  });
+
+  it("allows a verified new student without a profile", async () => {
+    mockReadSession.mockResolvedValue({
+      data: createValidSession(),
+      error: null,
+    } as unknown as Awaited<ReturnType<typeof readFreshNeonSession>>);
+    mockProfileQuery.mockResolvedValueOnce({ rows: [] });
+
+    await expect(requireNeonAuthenticatedUser()).resolves.toMatchObject({
+      userId: "neon-user-123",
+    });
+    expect(mockProfileQuery).toHaveBeenCalledTimes(1);
+  });
+
+  it("fails closed when the profile database is unavailable", async () => {
+    mockReadSession.mockResolvedValue({
+      data: createValidSession(),
+      error: null,
+    } as unknown as Awaited<ReturnType<typeof readFreshNeonSession>>);
+    const databaseError = new Error("Profile database unavailable");
+    mockProfileQuery.mockRejectedValueOnce(databaseError);
+
+    await expect(requireNeonAuthenticatedUser()).rejects.toBe(databaseError);
+    expect(mockProfileQuery).toHaveBeenCalledTimes(1);
   });
 
   it("rejects an unauthenticated request", async () => {
@@ -283,6 +336,7 @@ describe("Neon server authentication guard", () => {
       statusCode: 401,
       code: "UNAUTHORIZED",
     });
+    expect(mockProfileQuery).not.toHaveBeenCalled();
   });
 
   it("rejects an unconfigured auth service", async () => {
@@ -321,6 +375,7 @@ describe("Neon server authentication guard", () => {
       statusCode: 401,
       code: "UNAUTHORIZED",
     });
+    expect(mockProfileQuery).not.toHaveBeenCalled();
   });
 
   it("handles authentication service failures", async () => {

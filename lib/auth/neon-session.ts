@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { getDb } from "@/lib/db/client";
 import { DomainError } from "@/lib/db/repositories";
 
 export interface NeonAuthenticatedUser {
@@ -234,5 +235,8 @@ export async function requireNeonAuthenticatedUser():
     throw convertSessionError(result.error);
   }
 
-  return validateNeonSession(result.data);
+  const identity = validateNeonSession(result.data);
+  const status = await getDb().query<{enabled:boolean}>("SELECT enabled FROM profiles WHERE auth_user_id=$1",[identity.userId]);
+  if(status.rows[0]?.enabled===false) throw new DomainError("Your account has been deactivated.",403,"ACCOUNT_DEACTIVATED");
+  return identity;
 }

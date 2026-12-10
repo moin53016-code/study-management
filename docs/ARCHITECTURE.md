@@ -199,7 +199,7 @@ disabled account endpoint.
 | PostgreSQL | DATABASE_URL |
 | Web Push | VAPID configuration |
 | Scheduler | SCHEDULER_SECRET |
-| Local timetable OCR | Browser Tesseract.js; no API credentials |
+| Timetable OCR | TIMETABLE_OCR_PROVIDER |
 | Holiday suggestions | HOLIDAY_PROVIDER |
 
 Email delivery is configured through Neon Auth.

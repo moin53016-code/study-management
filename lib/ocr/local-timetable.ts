@@ -23,8 +23,37 @@ function runs(length: number, test: (i: number) => boolean): number[] {
   return result;
 }
 
-function fail(): never {
-  throw new Error("Local OCR could not verify the complete timetable grid.");
+function fail(message = "Local OCR could not verify the complete timetable grid. Try a clearer, straight photo or select the daily tables manually."): never {
+  throw new Error(message);
+}
+
+export type GridPoint = { x: number; y: number };
+export type DailyGrid = [GridPoint, GridPoint, GridPoint, GridPoint];
+
+/** Rectify a manually outlined table, using normalized image coordinates. */
+function rectify(source: HTMLCanvasElement, corners: DailyGrid): HTMLCanvasElement {
+  const [tl,tr,br,bl] = corners.map(p => ({ x:p.x*source.width, y:p.y*source.height }));
+  const dist = (a: GridPoint,b: GridPoint) => Math.hypot(a.x-b.x,a.y-b.y);
+  const width = Math.round(Math.max(dist(tl,tr),dist(bl,br)));
+  const height = Math.round(Math.max(dist(tl,bl),dist(tr,br)));
+  if (width < 100 || height < 40 || tr.x <= tl.x || br.x <= bl.x || bl.y <= tl.y || br.y <= tr.y) return fail("Invalid table corners. Select top-left, top-right, bottom-right, bottom-left.");
+  const out = document.createElement("canvas");
+  out.width=width; out.height=height;
+  const src=source.getContext("2d")!.getImageData(0,0,source.width,source.height);
+  const ctx=out.getContext("2d")!;
+  const dst=ctx.createImageData(width,height);
+  for(let y=0;y<height;y++) {
+    const v=y/(height-1);
+    for(let x=0;x<width;x++) {
+      const u=x/(width-1);
+      const sx=Math.max(0,Math.min(source.width-1,Math.round((1-v)*((1-u)*tl.x+u*tr.x)+v*((1-u)*bl.x+u*br.x))));
+      const sy=Math.max(0,Math.min(source.height-1,Math.round((1-v)*((1-u)*tl.y+u*tr.y)+v*((1-u)*bl.y+u*br.y))));
+      const i=(y*width+x)*4,j=(sy*source.width+sx)*4;
+      dst.data[i]=src.data[j]; dst.data[i+1]=src.data[j+1]; dst.data[i+2]=src.data[j+2]; dst.data[i+3]=255;
+    }
+  }
+  ctx.putImageData(dst,0,0);
+  return out;
 }
 
 function timeRange(text: string, previous: number | null): [number, number] {
@@ -50,11 +79,11 @@ function timeRange(text: string, previous: number | null): [number, number] {
 }
 const hhmm = (n: number) => String(Math.floor(n / 60)).padStart(2, "0") + ":" + String(n % 60).padStart(2, "0");
 
-/** Strict local attempt. Unverified grids fall back to the existing AI importer. */
-export async function extractLocalTimetable(file: File, course: string, progress?: (message: string) => void): Promise<OcrExtractionResponse> {
+/** Strict local attempt. Unverified grids are rejected; no external AI service is used. */
+export async function extractLocalTimetable(file: File, course: string, progress?: (message: string) => void, grids?: DailyGrid[]): Promise<OcrExtractionResponse> {
   const { createWorker, PSM } = await import("tesseract.js");
   const bitmap = await createImageBitmap(file);
-  const canvas = document.createElement("canvas");
+  let canvas = document.createElement("canvas");
   const scale = Math.min(2.5, 2600 / Math.max(bitmap.width, bitmap.height));
   canvas.width = Math.round(bitmap.width * scale);
   canvas.height = Math.round(bitmap.height * scale);
@@ -62,7 +91,8 @@ export async function extractLocalTimetable(file: File, course: string, progress
   if (!ctx) { bitmap.close(); return fail(); }
   ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
   bitmap.close();
-  const { width: w, height: h } = canvas;
+  const original = canvas;
+  let w = canvas.width, h = canvas.height;
   const image = ctx.getImageData(0, 0, w, h);
   const gray = new Uint8Array(w * h);
   const hist = new Uint32Array(256);
@@ -74,7 +104,7 @@ export async function extractLocalTimetable(file: File, course: string, progress
   let background = 255, count = 0;
   for (let i = 255; i >= 0; i--) { count += hist[i]; if (count >= gray.length * 0.45) { background = i; break; } }
   const threshold = Math.max(55, background - 45);
-  const dark = (x: number, y: number) => gray[y * w + x] < threshold;
+  let dark = (x: number, y: number) => gray[y * w + x] < threshold;
   for (let i = 0; i < gray.length; i++) {
     const v = Math.max(0, Math.min(255, (gray[i] - threshold) * 3 + 128));
     image.data[i*4] = image.data[i*4+1] = image.data[i*4+2] = v;
@@ -82,7 +112,7 @@ export async function extractLocalTimetable(file: File, course: string, progress
   ctx.putImageData(image, 0, 0);
   progress?.("Loading local OCR engine...");
   const worker = await createWorker("eng");
-  const deadline = Date.now() + 90000;
+  const deadline = Date.now() + 180000;
   try {
     async function read(x: number, y: number, width: number, height: number, mode: typeof PSM[keyof typeof PSM]) {
       if (Date.now() > deadline || width < 5 || height < 5) return fail();
@@ -98,18 +128,25 @@ export async function extractLocalTimetable(file: File, course: string, progress
       const { data } = await worker.recognize(crop, {}, { text: true, tsv: true });
       return { text: data.text.trim(), confidence: data.confidence, words: words(data.tsv ?? "").map(v => ({...v, x: x + (v.x-6)/zoom, y: y+(v.y-6)/zoom, w:v.w/zoom,h:v.h/zoom})) };
     }
-    const overview = await read(0, 0, w, h, PSM.SPARSE_TEXT);
-    const headings = DAYS.map(day => {
+    if (grids && grids.length !== 6) return fail("Select all six daily tables.");
+    const overview = grids ? null : await read(0, 0, w, h, PSM.SPARSE_TEXT);
+    const headings = overview ? DAYS.map(day => {
       const hits = overview.words.filter(v => normalize(v.text) === day && v.confidence >= 70);
       if (hits.length !== 1) return fail();
       return hits[0];
-    });
+    }) : [];
     if (headings.some((v,i) => i > 0 && v.y <= headings[i-1].y)) return fail();
     const slots: OcrSlot[] = [];
     for (let d = 0; d < 6; d++) {
       progress?.("Reading " + DAYS[d] + " locally...");
-      const top = Math.max(0, Math.floor(headings[d].y + headings[d].h));
-      const bottom = d < 5 ? Math.floor(headings[d+1].y) : h;
+      if (grids) {
+        canvas = rectify(original, grids[d]);
+        w=canvas.width; h=canvas.height;
+        const pixels=canvas.getContext("2d")!.getImageData(0,0,w,h).data;
+        dark=(x,y)=>pixels[(y*w+x)*4]<128;
+      }
+      const top = grids ? 0 : Math.max(0, Math.floor(headings[d].y + headings[d].h));
+      const bottom = grids ? h : d < 5 ? Math.floor(headings[d+1].y) : h;
       const horizontal = runs(bottom-top, j => {
         let n = 0;
         for (let x = 0; x < w; x += 2) if (dark(x,top+j)) n++;
@@ -131,7 +168,7 @@ export async function extractLocalTimetable(file: File, course: string, progress
       });
       if (labels[0].text !== "TIME" || labels[0].confidence < 70) return fail();
       const matches = labels.flatMap((v,i) => v.text === normalize(course) && v.confidence >= 80 ? [i] : []);
-      if (matches.length !== 1 || matches[0] === 0) return fail();
+      if (matches.length !== 1 || matches[0] === 0) return fail(DAYS[d] + ": exact course header " + course + " could not be verified. Check the table outline or use a clearer image.");
       const col = matches[0];
       const pad = 3;
       let previous: number | null = null;
@@ -159,7 +196,7 @@ export async function extractLocalTimetable(file: File, course: string, progress
         if (ink < cw*ch*0.001) continue;
         const cell = await read(x,y+pad,cw,ch,PSM.SINGLE_BLOCK);
         const subject = cell.text.replace(/\s+/g," ").trim();
-        if (cell.confidence < 80 || !/^[A-Z0-9][A-Z0-9 .&/()_-]{1,79}$/i.test(subject)) return fail();
+        if (cell.confidence < 65 || !/^[A-Z0-9][A-Z0-9 .&/()_-]{1,79}$/i.test(subject)) return fail(DAYS[d] + ": unreadable class at " + hhmm(start) + ". Use a sharper image.");
         const practical = /\bLAB\b|\bPRACTICAL\b/i.test(subject);
         const last = slots[slots.length-1];
         if (practical && last?.dayOfWeek === d+1 && last.subjectName === subject && last.endTime === hhmm(start)) last.endTime = hhmm(finish);

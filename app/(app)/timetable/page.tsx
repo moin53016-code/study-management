@@ -609,13 +609,6 @@ export default function TimetablePage() {
       return;
     }
 
-    if (!isOnline) {
-      setImportError(
-        "Connect to the internet to extract your timetable."
-      );
-      return;
-    }
-
     if (selectedFile.size > 5 * 1024 * 1024) {
       setImportError("Image must be 5 MB or smaller.");
       return;
@@ -626,25 +619,8 @@ export default function TimetablePage() {
     setExtracting(true);
 
     try {
-      // Local OCR runs in the browser; no image upload or AI quota is used
-      // unless the complete daily grid cannot be verified.
-      let json;
-      try {
-        const { extractLocalTimetable } = await import("@/lib/ocr/local-timetable");
-        json = await extractLocalTimetable(selectedFile, targetCourse, setImportMessage);
-      } catch {
-        setImportMessage("Local OCR could not verify every day. Trying AI extraction...");
-        const formData = new FormData();
-        formData.append("image", selectedFile);
-        formData.append("courseLabel", targetCourse);
-        const res = await accountFetch("/api/timetable/import-image", { method: "POST", body: formData });
-        json = await res.json();
-        if (!res.ok) {
-          setImportMessage("");
-          setImportError(json.message ?? json.error ?? "Timetable extraction failed.");
-          return;
-        }
-      }
+      const { extractLocalTimetable } = await import("@/lib/ocr/local-timetable");
+      const json = await extractLocalTimetable(selectedFile, targetCourse, setImportMessage);
 
       if (
         typeof json.courseLabel !== "string" ||
@@ -726,7 +702,7 @@ export default function TimetablePage() {
       setRejectedSlots(rejected);
 
       setImportMessage(
-        `Extracted ${mapped.length} classes for ${json.courseLabel} using ${json.provider === "local" ? "local OCR (no AI quota)" : "AI OCR"}.` +
+        `Extracted ${mapped.length} classes for ${json.courseLabel} using local OCR.` +
           (discarded > 0
             ? ` Excluded ${discarded} duplicate or non-matching entries.`
             : "") +
@@ -740,6 +716,7 @@ export default function TimetablePage() {
             : " Review subjects and timings before saving.")
       );
     } catch (error) {
+      setImportMessage("");
       setImportError(
         error instanceof Error
           ? error.message
@@ -1194,7 +1171,7 @@ export default function TimetablePage() {
                           <AlertTriangle className="h-4 w-4 shrink-0" />
                           <span>
                             {slot.note ||
-                              "AI marked this class as uncertain. Verify its details."}
+                              "OCR marked this class as uncertain. Verify its details."}
                           </span>
                         </div>
                       )}
@@ -1428,8 +1405,7 @@ export default function TimetablePage() {
 
           <DialogDescription>
             Upload a college timetable and extract your course
-            schedule. Local OCR is tried first. If the grid cannot be verified,
-            the image is sent to the configured AI provider and may consume API quota.
+            schedule on this device. No AI API or image upload is used. Review every day before saving.
           </DialogDescription>
 
           <div className="mt-4 space-y-4">
@@ -1447,7 +1423,7 @@ export default function TimetablePage() {
 
             {!isOnline && (
               <Alert variant="warning">
-                Internet connectivity is required for AI extraction.
+                Local OCR may need internet on first use to load its engine. Saving requires internet.
               </Alert>
             )}
 
@@ -1535,8 +1511,7 @@ export default function TimetablePage() {
                 disabled={
                   !selectedFile ||
                   !courseLabel.trim() ||
-                  extracting ||
-                  !isOnline
+                  extracting
                 }
                 onClick={() => void handleExtractImage()}
               >

@@ -13,7 +13,9 @@
     "test:watch": "vitest",
     "test:e2e": "playwright test",
     "db:migrate": "node --env-file=.env.local --import tsx database/migrate.ts",
-    "reminders:tick": "tsx scripts/send-reminders.ts"
+    "reminders:tick": "tsx scripts/send-reminders.ts",
+    "db:migrate:admin": "node --env-file=.env.local --import tsx database/migrate-admin.ts",
+    "admin:create": "node --env-file=.env.local --import tsx database/create-admin.ts"
   },
   "dependencies": {
     "@neon/auth": "0.8.2",

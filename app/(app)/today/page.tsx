@@ -65,8 +65,17 @@ export default function TodayPage() {
     occurrences,
     attendanceRecords,
     syncState,
+    accountFetch,
+    isOnline,
   } = useAppData();
 
+  const [pendingOfficial,setPendingOfficial]=React.useState(false);
+  React.useEffect(()=>{
+    if(activeSemester||!isOnline)return;
+    let alive=true;
+    accountFetch("/api/semesters",{cache:"no-store"}).then(async r=>{if(r.ok){const d=await r.json();if(alive)setPendingOfficial(!!d.pending);}}).catch(()=>{});
+    return()=>{alive=false;};
+  },[activeSemester,isOnline,accountFetch]);
   const now = useAnalyticsClock();
 
   const activeId = activeSemester?.id;
@@ -244,19 +253,18 @@ export default function TodayPage() {
             <CalendarDays className="mx-auto h-10 w-10 text-indigo-600" />
 
             <h2 className="text-lg font-semibold">
-              No active semester
+              {pendingOfficial?"Waiting for official timetable":"No active semester"}
             </h2>
 
             <p className="text-sm text-slate-500">
-              Start a semester to track classes
-              and attendance.
+              {pendingOfficial?"Your academic details are saved. Your semester and timetable will appear automatically after the administrator publishes a matching schedule.":"Start a semester to track classes and attendance."}
             </p>
 
             <Link
               href="/semesters"
               className="inline-flex rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700"
             >
-              Start New Semester
+              {pendingOfficial?"Update academic details":"Start New Semester"}
             </Link>
           </CardContent>
         </Card>

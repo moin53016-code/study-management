@@ -217,6 +217,7 @@ export async function extractLocalTimetable(file: File, course: string, progress
     }) : [];
     if (headings.some((v,i) => i > 0 && v.y <= headings[i-1].y)) return fail();
     const slots: OcrSlot[] = [];
+    const dayCoverage: NonNullable<OcrExtractionResponse["dayCoverage"]> = [];
     for (let d = 0; d < 6; d++) {
       progress?.("Reading " + DAYS[d] + " locally...");
       if (canvas !== original) canvas.width = canvas.height = 0;
@@ -315,9 +316,10 @@ export async function extractLocalTimetable(file: File, course: string, progress
         else slots.push({ subjectName: subject, dayOfWeek:d+1, startTime:hhmm(start), endTime:hhmm(finish), classType:practical?"practical":"theory", room:null,batchSection,uncertain:true,note:"Local OCR: compare this subject and time with the original image." });
       }
       if (previous === null) return fail();
+      dayCoverage.push({dayOfWeek:d+1,classCount:slots.filter(slot=>slot.dayOfWeek===d+1).length,matchedCourseLabel:normalize(course)});
     }
     if (!slots.length) return fail();
-    return { configured:true,provider:"local",courseLabel:normalize(course),slots,discardedCount:0,invalidCount:0,rejectedSlots:[],batchesDetected:[...new Set(slots.flatMap(slot=>slot.batchSection ? [slot.batchSection] : []))],warnings:[] };
+    return { configured:true,provider:"local",courseLabel:normalize(course),dayCoverage,slots,discardedCount:0,invalidCount:0,rejectedSlots:[],batchesDetected:[...new Set(slots.flatMap(slot=>slot.batchSection ? [slot.batchSection] : []))],warnings:[] };
   } finally {
     try { await withDeadline(worker.terminate(), 3000).catch(()=>undefined); }
     finally {

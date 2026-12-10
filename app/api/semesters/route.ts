@@ -3,6 +3,7 @@ import {
   handleApiError,
   requireAuthenticatedUser,
 } from "@/lib/auth/require-user";
+import { privateHeaders } from "@/lib/auth/account-binding";
 import { getDb } from "@/lib/db/client";
 import { listSemesters } from "@/lib/db/repositories";
 import { academicKey } from "@/lib/admin/academic";
@@ -14,7 +15,7 @@ export async function GET(req: NextRequest) {
     const auth = await requireAuthenticatedUser(req);
     const db = getDb();
     const semesters = await listSemesters(db, auth.userId);
-    return NextResponse.json({ semesters, pending: await getPendingOfficial(db,auth.userId) },{headers:{'Cache-Control':'private, no-store'}});
+    return NextResponse.json({ semesters, pending: await getPendingOfficial(db,auth.userId) },{headers:privateHeaders(auth.userId)});
   } catch (err) {
     return handleApiError(err);
   }
@@ -28,7 +29,7 @@ export async function POST(req: NextRequest) {
     const parsed = createSemesterSchema.parse({...body,name:`Semester ${key.semester}`,startDate:"2000-01-01"});
     const db = getDb();
     const semester = await createOfficialSemester(db, auth.userId, key, parsed);
-    return NextResponse.json({ semester, pending: !semester }, { status: semester?201:202,headers:{'Cache-Control':'private, no-store'} });
+    return NextResponse.json({ semester, pending: !semester }, { status: semester?201:202,headers:privateHeaders(auth.userId) });
   } catch (err) {
     return handleApiError(err);
   }

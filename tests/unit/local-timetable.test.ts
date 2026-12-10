@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseLocalTimeRange } from "@/lib/ocr/local-timetable";
+import { gridColumnPosition, parseLocalTimeRange, type DailyGrid } from "@/lib/ocr/local-timetable";
 
 describe("local timetable time parsing", () => {
   it("reads printed morning times", () => {
@@ -16,5 +16,18 @@ describe("local timetable time parsing", () => {
     expect(() => parseLocalTimeRange("09:30",null)).toThrow();
     expect(() => parseLocalTimeRange("09:70 TO 10:15",null)).toThrow();
     expect(() => parseLocalTimeRange("09:30 TO 09:30",null)).toThrow();
+  });
+});
+
+describe("manual grid coordinate mapping", () => {
+  const grid: DailyGrid = [{x:0.1,y:0.1},{x:0.9,y:0.2},{x:0.8,y:0.9},{x:0.2,y:0.8}];
+  it("recovers the column coordinate of a point inside a tilted table", () => {
+    const u=0.75, v=0.1;
+    const [a,b,c,d]=grid;
+    const point={x:(1-v)*((1-u)*a.x+u*b.x)+v*((1-u)*d.x+u*c.x),y:(1-v)*((1-u)*a.y+u*b.y)+v*((1-u)*d.y+u*c.y)};
+    expect(gridColumnPosition(grid,point)).toBeCloseTo(u,6);
+  });
+  it("rejects a point outside the selected table", () => {
+    expect(()=>gridColumnPosition(grid,{x:0,y:0})).toThrow();
   });
 });

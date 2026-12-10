@@ -466,6 +466,15 @@ function ScopedAppDataProvider({ children, identity, loading, authError }: {
     return () => window.clearInterval(timer);
   }, [userId, pendingCount, isOnline, syncNow]);
 
+  // Refresh official schedules while the app remains open, without frequent polling.
+  React.useEffect(() => {
+    if (!userId || !isOnline) return;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible" && navigator.onLine) void syncNow();
+    }, 5 * 60 * 1000);
+    return () => window.clearInterval(timer);
+  }, [userId, isOnline, syncNow]);
+
   const saveAttendanceTarget = React.useCallback(async (target: number) => {
     if (!userId || !navigator.onLine) throw new Error("Connect to the internet to save your target.");
     if (!Number.isInteger(target) || target < 1 || target > 100) {

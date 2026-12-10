@@ -109,15 +109,25 @@ const hhmm = (n: number) => String(Math.floor(n / 60)).padStart(2, "0") + ":" + 
 /** Strict local attempt. Unverified grids are rejected; no external AI service is used. */
 export async function extractLocalTimetable(file: File, course: string, progress?: (message: string) => void, grids?: DailyGrid[], selectedColumns?: number[]): Promise<OcrExtractionResponse> {
   const { createWorker, PSM } = await import("tesseract.js");
+  progress?.("Preparing image locally...");
   const bitmap = await createImageBitmap(file);
   let canvas = document.createElement("canvas");
-  const scale = Math.min(2.5, 2600 / Math.max(bitmap.width, bitmap.height));
-  canvas.width = Math.round(bitmap.width * scale);
-  canvas.height = Math.round(bitmap.height * scale);
+  // Preserve more small timetable text on high-resolution photos while
+  // bounding the working canvas to 8 million pixels (about 32 MB RGBA).
+  const scale = Math.min(2.5, 4200 / Math.max(bitmap.width, bitmap.height),
+    Math.sqrt(8_000_000 / (bitmap.width * bitmap.height)));
+  canvas.width = Math.max(1, Math.floor(bitmap.width * scale));
+  canvas.height = Math.max(1, Math.floor(bitmap.height * scale));
   const ctx = canvas.getContext("2d", { willReadFrequently: true });
-  if (!ctx) { bitmap.close(); return fail(); }
-  ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-  bitmap.close();
+  try {
+    if (!ctx) return fail("Not enough image processing memory. Try a smaller photo.");
+    ctx.fillStyle = "white";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  } finally {
+    bitmap.close();
+  }
+  if (!ctx) return fail();
   const original = canvas;
   let w = canvas.width, h = canvas.height;
   const image = ctx.getImageData(0, 0, w, h);
@@ -152,8 +162,10 @@ export async function extractLocalTimetable(file: File, course: string, progress
       c.fillStyle = "white"; c.fillRect(0, 0, crop.width, crop.height);
       c.drawImage(canvas, x, y, width, height, 6, 6, width * zoom, height * zoom);
       await worker.setParameters({ tessedit_pageseg_mode: mode });
-      const { data } = await worker.recognize(crop, {}, { text: true, tsv: true });
-      return { text: data.text.trim(), confidence: data.confidence, words: words(data.tsv ?? "").map(v => ({...v, x: x + (v.x-6)/zoom, y: y+(v.y-6)/zoom, w:v.w/zoom,h:v.h/zoom})) };
+      try {
+        const { data } = await worker.recognize(crop, {}, { text: true, tsv: true });
+        return { text: data.text.trim(), confidence: data.confidence, words: words(data.tsv ?? "").map(v => ({...v, x: x + (v.x-6)/zoom, y: y+(v.y-6)/zoom, w:v.w/zoom,h:v.h/zoom})) };
+      } finally { crop.width = crop.height = 0; }
     }
     if (grids && grids.length !== 6) return fail("Select all six daily tables.");
     // Day headings are centered on this college format. Limit overview OCR
@@ -168,6 +180,7 @@ export async function extractLocalTimetable(file: File, course: string, progress
     const slots: OcrSlot[] = [];
     for (let d = 0; d < 6; d++) {
       progress?.("Reading " + DAYS[d] + " locally...");
+      if (canvas !== original) canvas.width = canvas.height = 0;
       if (grids) {
         if (d > 0 && Math.min(grids[d][0].y,grids[d][1].y) < Math.min(grids[d-1][3].y,grids[d-1][2].y)) return fail("Daily table outlines overlap or are out of order.");
         canvas = rectify(original, grids[d]);
@@ -248,5 +261,11 @@ export async function extractLocalTimetable(file: File, course: string, progress
     }
     if (!slots.length) return fail();
     return { configured:true,provider:"local",courseLabel:normalize(course),slots,discardedCount:0,invalidCount:0,rejectedSlots:[],batchesDetected:[],warnings:[] };
-  } finally { await worker.terminate(); }
+  } finally {
+    try { await worker.terminate(); }
+    finally {
+      canvas.width = canvas.height = 0;
+      original.width = original.height = 0;
+    }
+  }
 }

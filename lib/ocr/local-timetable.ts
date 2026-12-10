@@ -174,13 +174,27 @@ export async function extractLocalTimetable(file: File, course: string, progress
   for (let i = 255; i >= 0; i--) { count += hist[i]; if (count >= gray.length * 0.45) { background = i; break; } }
   const threshold = Math.max(55, background - 45);
   let dark: (x: number, y: number) => boolean;
-  for (let i = 0; i < gray.length; i++) {
-    const v = Math.max(0, Math.min(255, (gray[i] - threshold) * 3 + 128));
-    image.data[i*4] = image.data[i*4+1] = image.data[i*4+2] = v;
+  // Local background estimates compensate for shadows across a photographed page.
+  const tile=48, tw=Math.ceil(w/tile), th=Math.ceil(h/tile);
+  const sums=new Float64Array(tw*th), counts=new Uint32Array(tw*th);
+  const sourceWidth=w, sourceHeight=h;
+  for(let y=0;y<sourceHeight;y++) for(let x=0;x<sourceWidth;x++) {
+    const k=Math.floor(y/tile)*tw+Math.floor(x/tile);
+    sums[k]+=gray[y*sourceWidth+x]; counts[k]++;
   }
-  ctx.putImageData(image, 0, 0);
+  function preprocess(mode:number) {
+    for(let i=0;i<gray.length;i++) {
+      const x=i%sourceWidth,y=Math.floor(i/sourceWidth);
+      const k=Math.floor(y/tile)*tw+Math.floor(x/tile);
+      const local=sums[k]/counts[k]-18;
+      const v=mode===1 ? gray[i] : Math.max(0,Math.min(255,(gray[i]-(mode===2?local:threshold))*3+128));
+      image.data[i*4]=image.data[i*4+1]=image.data[i*4+2]=v;
+    }
+    ctx!.putImageData(image,0,0);
+  }
+  preprocess(0);
   progress?.("Loading local OCR engine...");
-  const deadline = Date.now() + 180000;
+  const deadline = Date.now() + 240000;
   const pendingWorker = createWorker("eng");
   let worker: Awaited<typeof pendingWorker>;
   try { worker = await withDeadline(pendingWorker, 45000); }
@@ -209,18 +223,32 @@ export async function extractLocalTimetable(file: File, course: string, progress
     if (grids && grids.length !== 6) return fail("Select all six daily tables.");
     // Day headings are centered on this college format. Limit overview OCR
     // to the heading strip; subject extraction uses only verified cells.
-    const overview = grids ? null : await read(Math.floor(w*0.35), 0, Math.floor(w*0.30), h, PSM.SPARSE_TEXT);
-    const headings = overview ? DAYS.map(day => {
-      const hits = overview.words.filter(v => normalize(v.text) === day && v.confidence >= 70);
-      if (hits.length !== 1) return fail();
-      return hits[0];
-    }) : [];
-    if (headings.some((v,i) => i > 0 && v.y <= headings[i-1].y)) return fail();
+    let headings: Word[] = [];
+    if(!grids) {
+      let missing=DAYS.join(", ");
+      for(let attempt=0;attempt<3;attempt++) {
+        progress?.("Detecting weekday headings (attempt "+(attempt+1)+"/3)...");
+        preprocess(attempt);
+        const overview=await read(attempt===0?Math.floor(w*0.35):0,0,attempt===0?Math.floor(w*0.30):w,h,PSM.SPARSE_TEXT);
+        const hits=DAYS.map(day=>overview.words.filter(v=>normalize(v.text)===day&&v.confidence>=60));
+        missing=DAYS.filter((_,i)=>hits[i].length!==1).join(", ");
+        if(hits.every(v=>v.length===1)&&hits.every((v,i)=>i===0||v[0].y>hits[i-1][0].y)) {
+          headings=hits.map(v=>v[0]); break;
+        }
+      }
+      if(headings.length!==6) return fail("Weekday heading detection failed: "+(missing||"headings out of order")+". Outline the daily tables manually.");
+    }
     const slots: OcrSlot[] = [];
     const dayCoverage: NonNullable<OcrExtractionResponse["dayCoverage"]> = [];
     for (let d = 0; d < 6; d++) {
-      progress?.("Reading " + DAYS[d] + " locally...");
-      if (canvas !== original) canvas.width = canvas.height = 0;
+      const checkpoint=slots.length;
+      let lastError: unknown;
+      for(let attempt=0;attempt<3;attempt++) {
+      try {
+      progress?.("Reading "+DAYS[d]+" (attempt "+(attempt+1)+"/3)...");
+      if(canvas!==original) canvas.width=canvas.height=0;
+      canvas=original;
+      preprocess(attempt);
       if (grids) {
         if (d > 0 && Math.min(grids[d][0].y,grids[d][1].y) < Math.min(grids[d-1][3].y,grids[d-1][2].y)) return fail("Daily table outlines overlap or are out of order.");
         canvas = rectify(original, grids[d]);
@@ -236,19 +264,19 @@ export async function extractLocalTimetable(file: File, course: string, progress
       const horizontal = runs(bottom-top, j => {
         let n = 0;
         for (let x = 0; x < w; x += 2) if (dark(x,top+j)) n++;
-        return n >= w * 0.30;
+        return n >= w * (attempt===0?0.30:attempt===1?0.25:0.22);
       }).map(y => y+top);
-      if (horizontal.length < 5 || horizontal.length > 24) return fail();
+      if (horizontal.length < 5 || horizontal.length > 24) return fail(DAYS[d]+": horizontal grid detection found "+horizontal.length+" lines.");
       // Require continuous outer table edges across every detected row.
       // Missing horizontal separators must not silently combine class cells.
       const [a,b] = horizontal;
-      if (b-a < 8) return fail();
+      if (b-a < 8) return fail(DAYS[d]+": header row is too narrow.");
       const vertical = runs(w, x => {
         let n = 0;
         for (let y = a+2; y < b-2; y++) if (dark(x,y)) n++;
-        return n >= (b-a-4)*0.85;
+        return n >= (b-a-4)*(attempt===0?0.85:0.72);
       });
-      if (vertical.length < 3 || vertical.length > 30 || vertical.some((v,i) => i > 0 && v-vertical[i-1] < 15)) return fail();
+      if (vertical.length < 3 || vertical.length > 30 || vertical.some((v,i) => i > 0 && v-vertical[i-1] < 15)) return fail(DAYS[d]+": vertical grid detection found "+vertical.length+" lines.");
       // Cross-check global row detection against the TIME column, where
       // each printed period must have its own separator.
       const left=vertical[0]+4, right=vertical[1]-4;
@@ -263,9 +291,16 @@ export async function extractLocalTimetable(file: File, course: string, progress
         const ws = header.words.filter(v => v.x+v.w/2 > x && v.x+v.w/2 < vertical[i+1]);
         return { text: normalize(ws.map(v=>v.text).join(" ")), confidence: Math.min(...ws.map(v=>v.confidence)) };
       });
-      if (labels[0].text !== "TIME" || labels[0].confidence < 70) return fail();
+      const timeHeader=await read(vertical[0]+3,a+3,vertical[1]-vertical[0]-6,b-a-6,PSM.SINGLE_LINE);
+      if(normalize(timeHeader.text)!=="TIME"||timeHeader.confidence<60) return fail(DAYS[d]+": TIME header could not be verified.");
       const selectedX = selectedColumns?.[d];
-      const matches = selectedX !== undefined ? vertical.slice(0,-1).flatMap((x,i) => selectedX*w > x && selectedX*w < vertical[i+1] ? [i] : []) : labels.flatMap((v,i) => v.text === normalize(course) && v.confidence >= 80 ? [i] : []);
+      let matches = selectedX !== undefined ? vertical.slice(0,-1).flatMap((x,i) => selectedX*w > x && selectedX*w < vertical[i+1] ? [i] : []) : labels.flatMap((v,i) => v.text === normalize(course) && v.confidence >= 80 ? [i] : []);
+      if(selectedX===undefined && matches.length===0) {
+        for(let i=1;i<vertical.length-1;i++) {
+          const isolated=await read(vertical[i]+3,a+3,vertical[i+1]-vertical[i]-6,b-a-6,PSM.SINGLE_LINE);
+          if(normalize(isolated.text)===normalize(course)&&isolated.confidence>=70) matches.push(i);
+        }
+      }
       if (matches.length !== 1 || matches[0] === 0) return fail(DAYS[d] + ": exact course header " + course + " could not be verified. Check the table outline or use a clearer image.");
       const col = matches[0];
       const pad = 3;
@@ -283,8 +318,18 @@ export async function extractLocalTimetable(file: File, course: string, progress
         const y = horizontal[i], end = horizontal[i+1];
         if (end-y < 10 || !outerEdge(vertical[0],y,end) || !outerEdge(vertical[vertical.length-1],y,end)) return fail(DAYS[d]+": incomplete row boundaries.");
         const time = await read(vertical[0]+pad,y+pad,vertical[1]-vertical[0]-2*pad,end-y-2*pad,PSM.SINGLE_BLOCK);
-        if (time.confidence < 65) return fail();
-        const [start,finish] = parseLocalTimeRange(time.text,previous);
+        let range:[number,number];
+        try {
+          if(time.confidence<65) throw new Error("Low confidence");
+          range=parseLocalTimeRange(time.text,previous);
+        } catch {
+          const retry=await read(vertical[0]+pad,y+pad,vertical[1]-vertical[0]-2*pad,end-y-2*pad,PSM.SPARSE_TEXT);
+          try {
+            if(retry.confidence<60) throw new Error("Low confidence");
+            range=parseLocalTimeRange(retry.text,previous);
+          } catch { return fail(DAYS[d]+": time could not be verified in row "+i+"."); }
+        }
+        const [start,finish]=range;
         previous = finish;
         // Recess rows have merged cells. Confirm the printed recess label.
         const boundary = (x: number) => {
@@ -298,16 +343,22 @@ export async function extractLocalTimetable(file: File, course: string, progress
           const left = Math.floor(vertical[1] + (vertical[vertical.length-1]-vertical[1])*0.25);
           const width = Math.floor((vertical[vertical.length-1]-vertical[1])*0.50);
           const row = await read(left,y+pad,width,end-y-2*pad,PSM.SINGLE_LINE);
-          if (!/^(RECESS|LUNCH|BREAK)$/i.test(row.text.trim()) || row.confidence < 75) return fail();
+          if (!/^(RECESS|LUNCH|BREAK)$/i.test(row.text.replace(/\s+/g,"")) || row.confidence < 65) return fail(DAYS[d]+": merged row at "+hhmm(start)+" could not be verified as a break.");
           continue;
         }
         const x = vertical[col]+pad, cw = vertical[col+1]-vertical[col]-2*pad, ch = end-y-2*pad;
         let ink = 0;
         for(let yy=y+pad;yy<end-pad;yy++) for(let xx=x;xx<x+cw;xx++) if(dark(xx,yy)) ink++;
         if (ink < cw*ch*0.001) continue;
-        const cell = await read(x,y+pad,cw,ch,PSM.SINGLE_BLOCK);
-        const subject = cell.text.replace(/\s+/g," ").trim();
-        if (cell.confidence < 65 || !/^[A-Z0-9][A-Z0-9 .&/()_-]{1,79}$/i.test(subject)) return fail(DAYS[d] + ": unreadable class at " + hhmm(start) + ". Use a sharper image.");
+        let cell=await read(x,y+pad,cw,ch,PSM.SINGLE_BLOCK);
+        const valid=(v:typeof cell)=>v.confidence>=65&&/^[A-Z0-9][A-Z0-9 .&/():_-]{1,79}$/i.test(v.text.replace(/\s+/g," ").trim());
+        if(!valid(cell)) cell=await read(x,y+pad,cw,ch,PSM.SPARSE_TEXT);
+        if(!valid(cell)) {
+          if(attempt<2) return fail(DAYS[d]+": unreadable class at "+hhmm(start)+". Retrying.");
+          slots.push({subjectName:"",dayOfWeek:d+1,startTime:hhmm(start),endTime:hhmm(finish),classType:"theory",room:null,batchSection:null,uncertain:true,note:"Unreadable subject: enter the printed class or remove this slot if the cell is empty."});
+          continue;
+        }
+        const subject=cell.text.replace(/\s+/g," ").trim();
         const batchMatch=subject.match(/\bBATCH\s*[-:]?\s*([A-Z]|[1-9][0-9]?)\b/i);
         const batchSection=batchMatch ? batchMatch[1].toUpperCase() : null;
         const practical = /\bLAB\b|\bPRACTICAL\b/i.test(subject);
@@ -315,8 +366,16 @@ export async function extractLocalTimetable(file: File, course: string, progress
         if (practical && last?.dayOfWeek === d+1 && last.subjectName === subject && last.batchSection === batchSection && last.endTime === hhmm(start)) last.endTime = hhmm(finish);
         else slots.push({ subjectName: subject, dayOfWeek:d+1, startTime:hhmm(start), endTime:hhmm(finish), classType:practical?"practical":"theory", room:null,batchSection,uncertain:true,note:"Local OCR: compare this subject and time with the original image." });
       }
-      if (previous === null) return fail();
+      if (previous === null) return fail(DAYS[d]+": no time rows verified.");
       dayCoverage.push({dayOfWeek:d+1,classCount:slots.filter(slot=>slot.dayOfWeek===d+1).length,matchedCourseLabel:normalize(course)});
+      lastError=undefined; break;
+      } catch(error) {
+        slots.length=checkpoint;
+        lastError=error;
+        if(Date.now()>=deadline) throw error;
+      }
+      }
+      if(lastError) throw lastError;
     }
     if (!slots.length) return fail();
     return { configured:true,provider:"local",courseLabel:normalize(course),dayCoverage,slots,discardedCount:0,invalidCount:0,rejectedSlots:[],batchesDetected:[...new Set(slots.flatMap(slot=>slot.batchSection ? [slot.batchSection] : []))],warnings:[] };

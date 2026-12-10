@@ -616,7 +616,7 @@ export default function TimetablePage() {
       return;
     }
 
-    if (manualGrid && gridPoints.length !== 24) {
+    if (manualGrid && gridPoints.length !== 30) {
       setImportError("Outline all six daily tables first.");
       return;
     }
@@ -632,7 +632,11 @@ export default function TimetablePage() {
 
     try {
       const { extractLocalTimetable } = await import("@/lib/ocr/local-timetable");
-      const grids = manualGrid ? DAYS.map((_, i) => gridPoints.slice(i*4, i*4+4) as DailyGrid) : undefined;
+      const grids = manualGrid ? DAYS.map((_, i) => gridPoints.slice(i*5, i*5+4) as DailyGrid) : undefined;
+      const selectedColumns = grids?.map((g,i) => {
+        const header = gridPoints[i*5+4];
+        return (header.x-g[0].x)/(g[1].x-g[0].x);
+      });
       // Cache one completed local extraction per account. Cached results
       // still require the same manual review; never cache a failed scan.
       let cacheKey: string | undefined;
@@ -641,12 +645,12 @@ export default function TimetablePage() {
       if (cacheDb && globalThis.crypto?.subtle) {
         try {
           const hash = await crypto.subtle.digest("SHA-256", await selectedFile.arrayBuffer());
-          cacheKey = JSON.stringify(["local-ocr-v2", targetCourse.trim().toUpperCase(), Array.from(new Uint8Array(hash)), grids ?? null]);
+          cacheKey = JSON.stringify(["local-ocr-v3", targetCourse.trim().toUpperCase(), Array.from(new Uint8Array(hash)), grids ?? null, selectedColumns ?? null]);
           const entry = (await cacheDb.meta.get("localTimetableOcr"))?.value as { key: string; result: OcrExtractionResponse } | undefined;
           if (entry?.key === cacheKey && entry.result?.provider === "local" && Array.isArray(entry.result.slots)) cached = entry.result;
         } catch { /* Cache unavailable: scan normally. */ }
       }
-      const json = cached ?? await extractLocalTimetable(selectedFile, targetCourse, setImportMessage, grids);
+      const json = cached ?? await extractLocalTimetable(selectedFile, targetCourse, setImportMessage, grids, selectedColumns);
       if (!cached && cacheDb && cacheKey) {
         try { await cacheDb.meta.put({ key: "localTimetableOcr", value: { key: cacheKey, result: json } }); }
         catch { /* Extraction remains usable without cache. */ }
@@ -1533,22 +1537,24 @@ export default function TimetablePage() {
                 </Button>
                 {manualGrid && (
                   <>
-                    <p className="text-sm font-medium">{gridPoints.length === 24 ? "All six tables outlined" : DAYS[Math.floor(gridPoints.length / 4)].label + ": select " + ["top-left", "top-right", "bottom-right", "bottom-left"][gridPoints.length % 4]}</p>
-                    <p className="text-xs text-slate-500">Tap the four outer grid corners, starting at the TIME header row and ending at the final time row. Do not include the day title. Repeat Monday through Saturday. The exact course header is still checked by OCR.</p>
+                    <p className="text-sm font-medium">{gridPoints.length === 30 ? "All six tables and course columns selected" : DAYS[Math.floor(gridPoints.length / 5)].label + ": select " + ["top-left", "top-right", "bottom-right", "bottom-left", "your course header"][gridPoints.length % 5]}</p>
+                    <p className="text-xs text-slate-500">Tap the four outer grid corners, starting at the TIME header row and ending at the final time row. Do not include the day title. Then tap the center of your course header. Repeat Monday through Saturday. The exact course header is still checked by OCR.</p>
                     <div className="max-h-[55vh] overflow-auto rounded-lg border">
                       <div className="relative w-full">
                         {/* eslint-disable-next-line @next/next/no-img-element */}
                         <img src={previewUrl} alt="Outline the six timetable grids" className="block w-full cursor-crosshair" onClick={event => {
-                          if (extracting || gridPoints.length >= 24) return;
+                          if (extracting || gridPoints.length >= 30) return;
                           const rect = event.currentTarget.getBoundingClientRect();
                           const point = { x:(event.clientX-rect.left)/rect.width, y:(event.clientY-rect.top)/rect.height };
-                          setGridPoints(previous => previous.length < 24 ? [...previous, point] : previous);
+                          setGridPoints(previous => previous.length < 30 ? [...previous, point] : previous);
                         }} />
                         <svg className="pointer-events-none absolute inset-0 h-full w-full" viewBox="0 0 1000 1000" preserveAspectRatio="none" aria-hidden="true">
                           {DAYS.map((day,i) => {
-                            const points = gridPoints.slice(i*4,i*4+4);
+                            const points = gridPoints.slice(i*5,i*5+4);
+                            const selected = gridPoints[i*5+4];
                             return <g key={day.value}>
                               {points.length === 4 && <polygon points={points.map(p => (p.x*1000)+","+(p.y*1000)).join(" ")} fill="#10b981" fillOpacity=".12" stroke="#10b981" strokeWidth="2" vectorEffect="non-scaling-stroke"/>}
+                              {selected && <circle cx={selected.x*1000} cy={selected.y*1000} r="8" fill="#6366f1" stroke="white" strokeWidth="2"/>}
                               {points.map((p,j) => <circle key={j} cx={p.x*1000} cy={p.y*1000} r="5" fill="#10b981" stroke="white" strokeWidth="1"/>)}
                             </g>;
                           })}
@@ -1581,7 +1587,7 @@ export default function TimetablePage() {
                 disabled={
                   !selectedFile ||
                   !courseLabel.trim() ||
-                  (manualGrid && gridPoints.length !== 24) ||
+                  (manualGrid && gridPoints.length !== 30) ||
                   extracting
                 }
                 onClick={() => void handleExtractImage()}

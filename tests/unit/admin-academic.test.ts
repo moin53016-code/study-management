@@ -1,0 +1,10 @@
+import {describe,it,expect} from "vitest";
+import {academicKey,chooseMaster,calendarDate} from "@/lib/admin/academic";
+describe("official academic matching",()=>{
+ it("normalizes typed short codes",()=>expect(academicKey.parse({department:" it ",course:"bca",semester:4,batch:"A"})).toEqual({department:"IT",course:"BCA",semester:4,batch:"A"}));
+ it("rejects invalid dates",()=>expect(calendarDate.safeParse("2027-02-30").success).toBe(false));
+ const common={id:"common",batch:"Both" as const,effectiveFrom:"2027-01-04",semesterStart:"2027-01-04",version:1,replaceSpecific:false};
+ const a={...common,id:"a",batch:"A" as const,effectiveFrom:"2027-01-18",version:2};
+ it("applies batch updates only on their effective date",()=>{expect(chooseMaster([common,a],"A","2027-01-17")?.id).toBe("common");expect(chooseMaster([common,a],"A","2027-01-18")?.id).toBe("a");expect(chooseMaster([common,a],"B","2027-01-18")?.id).toBe("common");});
+ it("requires explicit common replacement",()=>{const next={...common,id:"next",effectiveFrom:"2027-01-25",version:3};expect(chooseMaster([a,next],"A","2027-01-25")?.id).toBe("a");expect(chooseMaster([a,{...next,replaceSpecific:true}],"A","2027-01-25")?.id).toBe("next");});
+});

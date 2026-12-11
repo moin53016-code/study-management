@@ -17,6 +17,7 @@ jobs:
           run-id: '48776406373'
           github-token: ${{ github.token }}
           path: verified
+          merge-multiple: true
       - name: Verify exact trial files
         working-directory: verified
         run: |

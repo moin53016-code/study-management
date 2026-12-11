@@ -667,10 +667,16 @@ function AcademicDetailsNotice({semesterId}:{semesterId:string}){
 }
 
 function OfficialReviewNotice(){
- const {accountFetch,isOnline,pendingCount,syncNow,officialSyncStatus,retryOfficialSync}=useAppData();
+ const {accountFetch,isOnline,pendingCount,syncNow,officialSyncStatus,officialUpdateSequence,retryOfficialSync}=useAppData();
  type Review={status:string;reviewToken?:string;blocked?:boolean;mergeAvailable?:boolean;conflictDays?:number[];effectiveFrom?:string;unchanged?:number;personalOnly?:{subjectName:string;dayOfWeek:number;startTime:string;endTime:string}[];officialOnly?:{subjectName:string;dayOfWeek:number;startTime:string;endTime:string}[]};
  const [review,setReview]=React.useState<Review|null>(null),[busy,setBusy]=React.useState(false),[error,setError]=React.useState("");
  const [confirmed,setConfirmed]=React.useState(false);
+ const [dismissedUpdate,setDismissedUpdate]=React.useState(0);
+ const showUpdate=officialSyncStatus==="updated"&&officialUpdateSequence>dismissedUpdate;
+ // Keep normal checks silent, but retain the review path for protected personal data.
+ if(!showUpdate&&officialSyncStatus!=="conflict"&&!review&&!busy&&!error)return null;
+ if(showUpdate&&!review&&!busy&&!error)return <div role="status" className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-300"><span>Official timetable updated automatically.</span><button type="button" aria-label="Dismiss timetable update" className="rounded px-2 py-1 font-medium" onClick={()=>setDismissedUpdate(officialUpdateSequence)}>Dismiss</button></div>;
+
  async function apply(choice:"official"|"merge"){
   if(busy||!isOnline||pendingCount||!confirmed||!review?.reviewToken||review.blocked)return;
   setBusy(true);setError("");

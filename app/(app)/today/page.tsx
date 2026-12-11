@@ -290,6 +290,7 @@ export default function TodayPage() {
   return (
     <div className="space-y-5">
       <AcademicDetailsNotice semesterId={activeId!} />
+      <OfficialReviewNotice key={activeId} />
 
       {/* Dashboard Header */}
 
@@ -663,4 +664,17 @@ function AcademicDetailsNotice({semesterId}:{semesterId:string}){
  if(!needed)return null;
  async function submit(e:React.FormEvent){e.preventDefault();if(busy||!isOnline)return;U(true);E("");try{const r=await accountFetch("/api/semesters/academic",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({department,course,semester:Number(semester),batch})});const d=await r.json();if(!r.ok)throw new Error(d.error??"Unable to save details");N(false);}catch(e){E(e instanceof Error?e.message:"Unable to save details");}finally{U(false);}}
  return <Card><CardContent className="space-y-3 p-4"><h2 className="font-semibold">Confirm your academic details</h2><p className="text-sm text-slate-500">Your current semester, timetable and attendance will remain unchanged. Official timetable linking requires a separate safe reconciliation.</p><form className="space-y-3" onSubmit={submit}><div className="grid grid-cols-2 gap-3"><label className="text-sm">Department<input required maxLength={24} className="block w-full rounded border bg-transparent p-2" placeholder="IT" value={department} onChange={e=>D(e.target.value.toUpperCase())}/></label><label className="text-sm">Course<input required maxLength={24} className="block w-full rounded border bg-transparent p-2" placeholder="BCA" value={course} onChange={e=>C(e.target.value.toUpperCase())}/></label><label className="text-sm">Semester<select required className="block w-full rounded border bg-transparent p-2" value={semester} onChange={e=>S(e.target.value)}><option value="">Select</option>{Array.from({length:8},(_,i)=><option key={i+1}>{i+1}</option>)}</select></label><label className="text-sm">Batch<select required className="block w-full rounded border bg-transparent p-2" value={batch} onChange={e=>B(e.target.value)}><option value="">Select</option><option>A</option><option>B</option></select></label></div>{error&&<p role="alert" className="text-sm text-red-600">{error}</p>}<button disabled={busy||!isOnline} className="rounded bg-indigo-600 px-4 py-2 text-sm text-white" type="submit">{busy?"Saving…":"Save academic details"}</button></form></CardContent></Card>;
+}
+
+function OfficialReviewNotice(){
+ const {accountFetch,isOnline}=useAppData();
+ type Review={status:string;effectiveFrom?:string;unchanged?:number;personalOnly?:{subjectName:string;dayOfWeek:number;startTime:string;endTime:string}[];officialOnly?:{subjectName:string;dayOfWeek:number;startTime:string;endTime:string}[]};
+ const [review,setReview]=React.useState<Review|null>(null),[busy,setBusy]=React.useState(false),[error,setError]=React.useState("");
+ async function check(){
+  if(busy||!isOnline)return;
+  setBusy(true);setError("");setReview(null);
+  try{const r=await accountFetch("/api/semesters/official-preview",{cache:"no-store"});if(!r.ok)throw new Error("Unable to check official timetable. Try again.");setReview(await r.json());}
+  catch{setError("Unable to check official timetable. Try again.");}finally{setBusy(false);}
+ }
+ return <Card><CardContent className="space-y-3 p-4"><h2 className="font-semibold">Official timetable</h2><button type="button" disabled={busy||!isOnline} onClick={check} className="rounded border px-3 py-2 text-sm">{busy?"Checking…":"Check official timetable"}</button>{error&&<p role="alert" className="text-sm text-red-600">{error}</p>}{review&&review.status!=="review"&&<p className="text-sm">{review.status==="linked"?"Official timetable version is linked.":review.status==="waiting"?"No matching timetable for this semester cycle yet.":review.status==="academic_details_required"?"Confirm academic details first.":"No active semester."}</p>}{review?.status==="review"&&<div className="space-y-2 text-sm"><p>Proposed effective date: {review.effectiveFrom}. {review.unchanged} matching classes.</p>{([["Your schedule only",review.personalOnly],["Official schedule only",review.officialOnly]] as const).map(([label,slots])=><div key={label}><h3 className="font-medium">{label}</h3>{slots?.length?slots.map((s,i)=><p key={i}>{["Sun","Mon","Tue","Wed","Thu","Fri","Sat"][s.dayOfWeek]} · {s.startTime}–{s.endTime} · {s.subjectName}</p>):<p>None</p>}</div>)}<p className="text-slate-500">Read-only comparison. Your timetable and attendance have not been changed. Applying a reviewed update is not available yet.</p></div>}</CardContent></Card>;
 }

@@ -45,3 +45,9 @@ jobs:
           NEON_AUTH_COOKIE_SECRET: ci-only-placeholder-not-a-real-secret-000000
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: npm run build
+      - name: Dependency audit (production)
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: npm audit --omit=dev --audit-level=high --json
+      - name: Dependency audit (all packages)
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: npm audit --audit-level=high --json

@@ -39,5 +39,9 @@ jobs:
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: npm run test
       - name: Production build
+        env:
+          # Non-production placeholders for build-time SDK initialization only.
+          NEON_AUTH_BASE_URL: https://auth.example.invalid
+          NEON_AUTH_COOKIE_SECRET: ci-only-placeholder-not-a-real-secret-000000
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: npm run build

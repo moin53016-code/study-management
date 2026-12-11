@@ -8,7 +8,6 @@ import {
   Layers,
   Plus,
   Trash2,
-  GraduationCap,
 } from "lucide-react";
 
 import { useAppData } from "@/components/providers/AppDataProvider";

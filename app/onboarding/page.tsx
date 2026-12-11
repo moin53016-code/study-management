@@ -12,7 +12,6 @@ import {
 } from "lucide-react";
 import { useAppData } from "@/components/providers/AppDataProvider";
 import { AUTH_PREVIEW_ONLY } from "@/lib/auth/client";
-import { getTodayDateString } from "@/lib/dates/timezone";
 import {
   Alert,
   Button,

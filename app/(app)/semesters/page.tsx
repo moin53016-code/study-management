@@ -35,7 +35,6 @@ import {
 } from "@/features/reports/export";
 import {
   formatReadableDate,
-  getTodayDateString,
 } from "@/lib/dates/timezone";
 import type {
   AttendanceRecord,

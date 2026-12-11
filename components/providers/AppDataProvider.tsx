@@ -55,6 +55,7 @@ interface AppDataContextValue {
   syncState: SyncState;
   syncError: string | null;
   officialSyncStatus: string;
+  officialUpdateSequence: number;
   retryOfficialSync: () => void;
   pendingCount: number;
   conflicts: SyncConflict[];
@@ -485,6 +486,7 @@ function ScopedAppDataProvider({ children, identity, loading, authError }: {
   }, [userId, isOnline, syncNow]);
 
   const [officialSyncStatus,setOfficialSyncStatus]=React.useState("waiting");
+  const [officialUpdateSequence,setOfficialUpdateSequence]=React.useState(0);
   const [officialRetry,setOfficialRetry]=React.useState(0);
   const officialInFlight=React.useRef(false);
   const retryOfficialSync=React.useCallback(()=>setOfficialRetry(n=>n+1),[]);
@@ -507,7 +509,7 @@ function ScopedAppDataProvider({ children, identity, loading, authError }: {
         if(disposed)return;
         if(!accountMatches(response.headers.get(ACCOUNT_HEADER),userId!)||!["updated","up_to_date","waiting","conflict"].includes(data.status))throw new Error("Invalid official sync response");
         failures=0;setOfficialSyncStatus(data.status);
-        if(data.status==="updated")await syncNow({fresh:true});
+        if(data.status==="updated"){await syncNow({fresh:true});if(!disposed)setOfficialUpdateSequence(n=>n+1);}
         schedule(60000);
       }catch{if(!disposed){setOfficialSyncStatus("failed");schedule(officialRetryDelay(++failures));}}
       finally{officialInFlight.current=false;}
@@ -807,6 +809,7 @@ function ScopedAppDataProvider({ children, identity, loading, authError }: {
         isOnline,
         syncState: !isOnline ? "offline" : pendingCount > 0 && syncState === "synced" ? "sync_pending" : syncState,
         syncError,
+        officialUpdateSequence,
         officialSyncStatus: !isOnline?"offline":pendingCount>0?"waiting":officialSyncStatus,
         retryOfficialSync,
         pendingCount,

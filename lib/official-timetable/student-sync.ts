@@ -80,8 +80,10 @@ export async function syncOfficialSemester(db:DbClient,userId:string,semesterId:
  // Never rewrite today or past occurrences during automatic updates.
  const tomorrow=addDaysToDateString(today,1);
  const effective=master.effectiveFrom<tomorrow?tomorrow:master.effectiveFrom;
- const future=await tx.query("SELECT id FROM timetable_versions WHERE semester_id=$1 AND user_id=$2 AND effective_from >= $3 LIMIT 1",[semesterId,userId,effective]);
- if(future.rows.length)return "conflict" as const;
+ // An official revision already scheduled for the same date can be replaced safely.
+ // Keep later schedules and all personal edits protected.
+ const future=await tx.query("SELECT id,label,effective_from::text AS effective_from FROM timetable_versions WHERE semester_id=$1 AND user_id=$2 AND effective_from >= $3",[semesterId,userId,effective]);
+ if(future.rows.some(v=>v.effective_from!==effective||v.label!=="Official "+locked.official_master_id))return "conflict" as const;
  const preview=await previewTimetableReconciliation(tx,userId,semesterId,effective);
  if(preview.markedAttendanceCount||preview.extraClassesCount)return "conflict" as const;
  await saveTimetableVersion(nested(tx),userId,{semesterId,effectiveFrom:effective,slots:master.slots,label:"Official "+master.id});

@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import {officialRetryDelay} from "@/lib/official-timetable/retry-policy";
 import { useLiveQuery } from "dexie-react-hooks";
 import { usePathname, useRouter } from "next/navigation";
 import {
@@ -53,6 +54,8 @@ interface AppDataContextValue {
   isOnline: boolean;
   syncState: SyncState;
   syncError: string | null;
+  officialSyncStatus: string;
+  retryOfficialSync: () => void;
   pendingCount: number;
   conflicts: SyncConflict[];
   profile: Profile | null;
@@ -481,6 +484,38 @@ function ScopedAppDataProvider({ children, identity, loading, authError }: {
     return () => window.clearInterval(timer);
   }, [userId, isOnline, syncNow]);
 
+  const [officialSyncStatus,setOfficialSyncStatus]=React.useState("waiting");
+  const [officialRetry,setOfficialRetry]=React.useState(0);
+  const officialInFlight=React.useRef(false);
+  const retryOfficialSync=React.useCallback(()=>setOfficialRetry(n=>n+1),[]);
+  const profileReady=!!profile;
+  React.useEffect(()=>{
+    if(!userId||!profileReady||!isOnline||pendingCount>0)return;
+    let disposed=false,failures=0;
+    let timer:number|undefined;
+    const controller=new AbortController();
+    const schedule=(delay:number)=>{if(!disposed){window.clearTimeout(timer);timer=window.setTimeout(()=>void run(),delay);}};
+    async function run(){
+      if(disposed||closingRef.current)return;
+      if(document.visibilityState!=="visible"||!navigator.onLine||officialInFlight.current){schedule(30000);return;}
+      officialInFlight.current=true;setOfficialSyncStatus("checking");
+      try{
+        if(await getPendingMutationCount(userId!)>0){setOfficialSyncStatus("waiting");schedule(30000);return;}
+        const response=await accountFetch("/api/semesters/official-sync",{method:"POST",signal:controller.signal});
+        if(!response.ok){if([401,403,409].includes(response.status)){if(!disposed)setOfficialSyncStatus("waiting");return;}throw new Error("Official sync unavailable");}
+        const data=await response.json();
+        if(disposed)return;
+        if(!accountMatches(response.headers.get(ACCOUNT_HEADER),userId!)||!["updated","up_to_date","waiting","conflict"].includes(data.status))throw new Error("Invalid official sync response");
+        failures=0;setOfficialSyncStatus(data.status);
+        if(data.status==="updated")await syncNow({fresh:true});
+        schedule(300000);
+      }catch{if(!disposed){setOfficialSyncStatus("failed");schedule(officialRetryDelay(++failures));}}
+      finally{officialInFlight.current=false;}
+    }
+    schedule(0);
+    return()=>{disposed=true;controller.abort();window.clearTimeout(timer);};
+  },[userId,profileReady,isOnline,pendingCount,officialRetry,accountFetch,syncNow]);
+
   const saveAttendanceTarget = React.useCallback(async (target: number) => {
     if (!userId || !navigator.onLine) throw new Error("Connect to the internet to save your target.");
     if (!Number.isInteger(target) || target < 1 || target > 100) {
@@ -770,6 +805,8 @@ function ScopedAppDataProvider({ children, identity, loading, authError }: {
         isOnline,
         syncState: !isOnline ? "offline" : pendingCount > 0 && syncState === "synced" ? "sync_pending" : syncState,
         syncError,
+        officialSyncStatus: !isOnline?"offline":pendingCount>0?"waiting":officialSyncStatus,
+        retryOfficialSync,
         pendingCount,
         conflicts,
         profile,

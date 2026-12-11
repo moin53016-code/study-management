@@ -244,7 +244,7 @@ function VerificationForm({
     startIndex: number,
     rawValue: string
   ) {
-    if (submitting) return;
+    if (submitting || requestInProgress.current) return;
 
     const numbers = rawValue
       .replace(/\D/g, "")
@@ -259,22 +259,20 @@ function VerificationForm({
         ? 0
         : startIndex;
 
-    setDigits((previous) => {
-      const next = [...previous];
-
-      for (
-        let i = 0;
-        i < numbers.length &&
-        start + i < OTP_LENGTH;
-        i++
-      ) {
-        next[start + i] = numbers[i];
-      }
-
-      return next;
-    });
-
+    const next = [...digits];
+    for (let i = 0; i < numbers.length && start + i < OTP_LENGTH; i++) {
+      next[start + i] = numbers[i];
+    }
+    setDigits(next);
     setError(null);
+
+    const code = next.join("");
+    // Submit only from a completed input event, not from a render/effect.
+    // A failed request never automatically retries the same unchanged code.
+    if (next.every(digit => /^\d$/.test(digit))) {
+      void verifyOtp(code);
+      return;
+    }
 
     focusDigit(
       Math.min(
@@ -288,6 +286,7 @@ function VerificationForm({
     index: number,
     value: string
   ) {
+    if (submitting || requestInProgress.current) return;
     if (!value) {
       setDigits((previous) =>
         previous.map((digit, i) =>
@@ -306,6 +305,7 @@ function VerificationForm({
     index: number,
     event: React.KeyboardEvent<HTMLInputElement>
   ) {
+    if (submitting || requestInProgress.current) return;
     if (event.key === "Backspace") {
       event.preventDefault();
 
@@ -408,10 +408,7 @@ function VerificationForm({
     }
   }
 
-  async function verifyOtp(
-    event: React.FormEvent
-  ) {
-    event.preventDefault();
+  async function verifyOtp(code: string) {
 
     if (requestInProgress.current) {
       return;
@@ -420,8 +417,7 @@ function VerificationForm({
     setError(null);
 
     if (
-      !complete ||
-      !/^\d{6}$/.test(otp)
+      !/^\d{6}$/.test(code)
     ) {
       setError(
         "Enter the complete 6-digit verification code."
@@ -439,7 +435,7 @@ function VerificationForm({
       const { error: verifyError } =
         await authClient.emailOtp.verifyEmail({
           email,
-          otp,
+          otp: code,
         });
 
       if (verifyError) {
@@ -489,7 +485,7 @@ function VerificationForm({
           </div>
 
           <p className="text-xs leading-relaxed text-slate-400 dark:text-slate-500">
-            Enter your 6-digit code below.
+            Enter your 6-digit code below. Verification starts automatically when all six digits are filled.
             Check your inbox or spam folder.
           </p>
         </div>
@@ -507,7 +503,11 @@ function VerificationForm({
         )}
 
         <form
-          onSubmit={verifyOtp}
+          onSubmit={(event) => {
+            event.preventDefault();
+            void verifyOtp(otp);
+          }}
+          aria-busy={submitting}
           className="space-y-6"
         >
           <div

@@ -2,7 +2,7 @@ name: Dependency upgrade trial
 on:
   push:
     branches: [main]
-    paths: ['.github/workflows/dependency-trial.yml']
+    paths: ['.github/workflows/dependency-trial.yml', 'lib/validation/schemas.ts']
   workflow_dispatch:
 permissions:
   contents: read

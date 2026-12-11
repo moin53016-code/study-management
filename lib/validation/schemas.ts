@@ -139,7 +139,7 @@ export const syncMutationSchema = z.object({
     "RESTORE_OCCURRENCE",
     "ADD_EXTRA_CLASS",
   ]),
-  payload: z.record(z.unknown()),
+  payload: z.record(z.string(), z.unknown()),
 });
 
 export const syncBatchSchema = z.object({
@@ -164,12 +164,12 @@ export const backupPayloadSchema = z.object({
   ownerAuthUserId: z.string().min(1).max(1024),
   ownerEmail: z.string().email().optional(),
   data: z.object({
-    semesters: z.array(z.record(z.unknown())),
-    subjects: z.array(z.record(z.unknown())),
-    timetableVersions: z.array(z.record(z.unknown())),
-    weeklySlots: z.array(z.record(z.unknown())),
-    holidays: z.array(z.record(z.unknown())),
-    occurrences: z.array(z.record(z.unknown())),
-    attendanceRecords: z.array(z.record(z.unknown())),
+    semesters: z.array(z.record(z.string(), z.unknown())),
+    subjects: z.array(z.record(z.string(), z.unknown())),
+    timetableVersions: z.array(z.record(z.string(), z.unknown())),
+    weeklySlots: z.array(z.record(z.string(), z.unknown())),
+    holidays: z.array(z.record(z.string(), z.unknown())),
+    occurrences: z.array(z.record(z.string(), z.unknown())),
+    attendanceRecords: z.array(z.record(z.string(), z.unknown())),
   }),
 });

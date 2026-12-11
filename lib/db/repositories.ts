@@ -482,6 +482,8 @@ export async function saveTimetableVersion(
   occurrences: DatedClassOccurrence[];
 }> {
   return db.transaction(async (tx) => {
+    // Serialize timetable writes with official review confirmation for this semester.
+    await tx.query("SELECT id FROM semesters WHERE id=$1 AND user_id=$2 FOR UPDATE",[input.semesterId,userId]);
     const sem = await getSemesterOwned(tx, userId, input.semesterId);
     if (sem.status !== "active") {
       throw new DomainError("Cannot modify timetable of an archived semester.", 400);

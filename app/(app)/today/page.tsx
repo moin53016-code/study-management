@@ -667,14 +667,25 @@ function AcademicDetailsNotice({semesterId}:{semesterId:string}){
 }
 
 function OfficialReviewNotice(){
- const {accountFetch,isOnline}=useAppData();
- type Review={status:string;effectiveFrom?:string;unchanged?:number;personalOnly?:{subjectName:string;dayOfWeek:number;startTime:string;endTime:string}[];officialOnly?:{subjectName:string;dayOfWeek:number;startTime:string;endTime:string}[]};
+ const {accountFetch,isOnline,pendingCount,syncNow}=useAppData();
+ type Review={status:string;reviewToken?:string;blocked?:boolean;effectiveFrom?:string;unchanged?:number;personalOnly?:{subjectName:string;dayOfWeek:number;startTime:string;endTime:string}[];officialOnly?:{subjectName:string;dayOfWeek:number;startTime:string;endTime:string}[]};
  const [review,setReview]=React.useState<Review|null>(null),[busy,setBusy]=React.useState(false),[error,setError]=React.useState("");
+ const [confirmed,setConfirmed]=React.useState(false);
+ async function apply(){
+  if(busy||!isOnline||pendingCount||!confirmed||!review?.reviewToken||review.blocked)return;
+  setBusy(true);setError("");
+  try{
+   const r=await accountFetch("/api/semesters/official-preview",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({choice:"official",reviewToken:review.reviewToken})});
+   if(!r.ok){setReview(null);throw new Error("Unable to apply update. Check the timetable again.");}
+   setReview({status:"linked"});setConfirmed(false);
+   await syncNow({fresh:true});
+  }catch{setError("Unable to finish the update or refresh. Check the timetable again.");}finally{setBusy(false);}
+ }
  async function check(){
   if(busy||!isOnline)return;
-  setBusy(true);setError("");setReview(null);
+  setBusy(true);setError("");setReview(null);setConfirmed(false);
   try{const r=await accountFetch("/api/semesters/official-preview",{cache:"no-store"});if(!r.ok)throw new Error("Unable to check official timetable. Try again.");setReview(await r.json());}
   catch{setError("Unable to check official timetable. Try again.");}finally{setBusy(false);}
  }
- return <Card><CardContent className="space-y-3 p-4"><h2 className="font-semibold">Official timetable</h2><button type="button" disabled={busy||!isOnline} onClick={check} className="rounded border px-3 py-2 text-sm">{busy?"Checking…":"Check official timetable"}</button>{error&&<p role="alert" className="text-sm text-red-600">{error}</p>}{review&&review.status!=="review"&&<p className="text-sm">{review.status==="linked"?"Official timetable version is linked.":review.status==="waiting"?"No matching timetable for this semester cycle yet.":review.status==="academic_details_required"?"Confirm academic details first.":"No active semester."}</p>}{review?.status==="review"&&<div className="space-y-2 text-sm"><p>Proposed effective date: {review.effectiveFrom}. {review.unchanged} matching classes.</p>{([["Your schedule only",review.personalOnly],["Official schedule only",review.officialOnly]] as const).map(([label,slots])=><div key={label}><h3 className="font-medium">{label}</h3>{slots?.length?slots.map((s,i)=><p key={i}>{["Sun","Mon","Tue","Wed","Thu","Fri","Sat"][s.dayOfWeek]} · {s.startTime}–{s.endTime} · {s.subjectName}</p>):<p>None</p>}</div>)}<p className="text-slate-500">Read-only comparison. Your timetable and attendance have not been changed. Applying a reviewed update is not available yet.</p></div>}</CardContent></Card>;
+ return <Card><CardContent className="space-y-3 p-4"><h2 className="font-semibold">Official timetable</h2><button type="button" disabled={busy||!isOnline} onClick={check} className="rounded border px-3 py-2 text-sm">{busy?"Checking…":"Check official timetable"}</button>{error&&<p role="alert" className="text-sm text-red-600">{error}</p>}{review&&review.status!=="review"&&<p className="text-sm">{review.status==="linked"?"Official timetable version is linked.":review.status==="waiting"?"No matching timetable for this semester cycle yet.":review.status==="academic_details_required"?"Confirm academic details first.":"No active semester."}</p>}{review?.status==="review"&&<div className="space-y-2 text-sm"><p>Proposed effective date: {review.effectiveFrom}. {review.unchanged} matching classes.</p>{([["Your schedule only",review.personalOnly],["Official schedule only",review.officialOnly]] as const).map(([label,slots])=><div key={label}><h3 className="font-medium">{label}</h3>{slots?.length?slots.map((s,i)=><p key={i}>{["Sun","Mon","Tue","Wed","Thu","Fri","Sat"][s.dayOfWeek]} · {s.startTime}–{s.endTime} · {s.subjectName}</p>):<p>None</p>}</div>)}<p className="text-slate-500">Applying replaces future regular classes from the displayed date. Past attendance is not changed.</p>{review.blocked?<p role="alert">Future versions, marked attendance or extra classes require manual review.</p>:<><label className="flex gap-2"><input type="checkbox" checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/>I reviewed the differences and want to use the official schedule.</label><button type="button" disabled={busy||!confirmed||!isOnline||pendingCount>0} onClick={apply} className="rounded border px-3 py-2">Use official timetable</button></>}{pendingCount>0&&<p>Sync pending local changes before applying.</p>}<button type="button" disabled={busy} onClick={()=>{setReview(null);setConfirmed(false)}} className="rounded border px-3 py-2">Keep my timetable for now</button></div>}</CardContent></Card>;
 }

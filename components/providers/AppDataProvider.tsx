@@ -508,12 +508,14 @@ function ScopedAppDataProvider({ children, identity, loading, authError }: {
         if(!accountMatches(response.headers.get(ACCOUNT_HEADER),userId!)||!["updated","up_to_date","waiting","conflict"].includes(data.status))throw new Error("Invalid official sync response");
         failures=0;setOfficialSyncStatus(data.status);
         if(data.status==="updated")await syncNow({fresh:true});
-        schedule(300000);
+        schedule(60000);
       }catch{if(!disposed){setOfficialSyncStatus("failed");schedule(officialRetryDelay(++failures));}}
       finally{officialInFlight.current=false;}
     }
+    const onVisible=()=>{if(document.visibilityState==="visible"&&navigator.onLine&&!officialInFlight.current)schedule(0);};
+    document.addEventListener("visibilitychange",onVisible);
     schedule(0);
-    return()=>{disposed=true;controller.abort();window.clearTimeout(timer);};
+    return()=>{disposed=true;controller.abort();window.clearTimeout(timer);document.removeEventListener("visibilitychange",onVisible);};
   },[userId,profileReady,isOnline,pendingCount,officialRetry,accountFetch,syncNow]);
 
   const saveAttendanceTarget = React.useCallback(async (target: number) => {

@@ -1,0 +1,53 @@
+name: Official sync trial
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/official-sync-trial.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CI: "true"
+      NEXT_TELEMETRY_DISABLED: "1"
+      NEXT_PUBLIC_APP_URL: http://localhost:3000
+      NEXT_PUBLIC_NEON_APP_ENABLED: "false"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: 3a89fa76b9e9df33cadfd770306e44e220cf06b7
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - name: Install dependencies
+        id: install
+        run: npm ci
+      - name: Generate Next.js types
+        run: npx --no-install next typegen
+      - name: TypeScript
+        if: ${{ !cancelled() && success() }}
+        run: npm run typecheck
+      - name: ESLint
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: npm run lint
+      - name: Tests
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: npm run test
+      - name: Production build
+        env:
+          # Non-production placeholders for build-time SDK initialization only.
+          NEON_AUTH_BASE_URL: https://auth.example.invalid
+          NEON_AUTH_COOKIE_SECRET: ci-only-placeholder-not-a-real-secret-000000
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: npm run build
+      - name: Dependency audit (production)
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: npm audit --omit=dev --audit-level=high --json
+      - name: Dependency audit (all packages)
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: npm audit --audit-level=high --json

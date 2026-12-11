@@ -66,13 +66,17 @@ export async function ensureProfile(
     initialOnboardingStep?: OnboardingStep;
   }
 ): Promise<Profile> {
+  const existing = await getProfile(db, params.authUserId);
+  if (existing) return existing;
   const step = params.initialOnboardingStep ?? "profile";
-  await db.query(
+  const inserted = await db.query(
     `INSERT INTO profiles (auth_user_id, email, display_name, onboarding_step)
      VALUES ($1, $2, $3, $4)
-     ON CONFLICT (auth_user_id) DO NOTHING`,
+     ON CONFLICT (auth_user_id) DO NOTHING RETURNING *`,
     [params.authUserId, params.email, params.displayName ?? "", step]
   );
+  if (inserted.rows[0]) return mapProfileRow(inserted.rows[0]);
+  // A concurrent request may have created the profile first.
   const res = await db.query(
     `SELECT * FROM profiles WHERE auth_user_id = $1`,
     [params.authUserId]

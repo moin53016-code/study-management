@@ -25,6 +25,7 @@ export function getPgPool(): Pool {
       connectionString,
       max: 10,
       idleTimeoutMillis: 30000,
+      connectionTimeoutMillis: 5000,
       ssl: connectionString.includes("localhost")
         ? undefined
         : { rejectUnauthorized: true },

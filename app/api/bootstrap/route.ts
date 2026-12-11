@@ -15,6 +15,7 @@ import {
 export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
+  const started = performance.now();
   try {
     const auth = await requireAuthenticatedUser(req);
 
@@ -22,17 +23,17 @@ export async function GET(req: NextRequest) {
 
     const db = getDb();
 
-    const profile = await ensureProfile(db, {
-      authUserId: auth.userId,
-      email: auth.email,
-      displayName: auth.user.name,
-      initialOnboardingStep: "profile",
-    });
-
-    const semesters = await listSemesters(
-      db,
-      auth.userId
-    );
+    const authenticated = performance.now();
+    const [profile, semesters] = await Promise.all([
+      ensureProfile(db, {
+        authUserId: auth.userId,
+        email: auth.email,
+        displayName: auth.user.name,
+        initialOnboardingStep: "profile",
+      }),
+      listSemesters(db, auth.userId),
+    ]);
+    const listed = performance.now();
 
     const requestedSemesterId =
       req.nextUrl.searchParams.get("semesterId");
@@ -57,6 +58,14 @@ export async function GET(req: NextRequest) {
         )
       : null;
 
+    const bundled = performance.now();
+    const headers = new Headers(privateHeaders(auth.userId));
+    headers.set("Server-Timing", [
+      `auth;dur=${(authenticated-started).toFixed(1)}`,
+      `profile_semesters;dur=${(listed-authenticated).toFixed(1)}`,
+      `bundle;dur=${(bundled-listed).toFixed(1)}`,
+      `total;dur=${(bundled-started).toFixed(1)}`,
+    ].join(", "));
     return NextResponse.json(
       {
         profile,
@@ -64,7 +73,7 @@ export async function GET(req: NextRequest) {
         activeSemesterBundle,
       },
       {
-        headers: privateHeaders(auth.userId),
+        headers,
       }
     );
   } catch (err) {

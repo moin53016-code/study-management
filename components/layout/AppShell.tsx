@@ -24,6 +24,7 @@ import {
 } from "lucide-react";
 
 import { cn } from "@/lib/utils";
+import { DEACTIVATED_MESSAGE } from "@/lib/auth/browser-session";
 import { useAppData } from "@/components/providers/AppDataProvider";
 
 const PRIMARY_NAV = [
@@ -213,6 +214,20 @@ export function AppShell({
     router,
   ]);
 
+  if (authError === DEACTIVATED_MESSAGE) {
+    return (
+      <main className="min-h-screen flex items-center justify-center px-4">
+        <div className="max-w-md space-y-4 text-center">
+          <AlertCircle className="mx-auto h-10 w-10 text-red-600" aria-hidden="true" />
+          <h1 className="text-xl font-semibold">Account deactivated</h1>
+          <p role="alert">{authError} Contact your college administrator to restore access.</p>
+          <p className="text-sm text-slate-500">Your saved attendance has not been deleted.</p>
+          <button type="button" className="rounded-lg bg-indigo-600 px-4 py-2 text-white" onClick={() => window.location.reload()}>Check account status</button>
+          <Link href="/login" className="block text-sm underline">Back to sign in</Link>
+        </div>
+      </main>
+    );
+  }
   if (
     authError ||
     (!loading && userId && !profile && syncError)

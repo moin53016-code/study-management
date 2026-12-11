@@ -21,7 +21,7 @@ import {
 } from "@/features/sync/sync-engine";
 import { authClient, AUTH_PREVIEW_ONLY } from "@/lib/auth/client";
 import { accountHeaders, accountMatches, ACCOUNT_HEADER } from "@/lib/auth/account-binding";
-import { readApplicationSession, notifyAuthSessionChanged, SESSION_EVENT, SESSION_STORAGE_KEY, subscribeOnline, onlineSnapshot, serverOnlineSnapshot, type BrowserIdentity } from "@/lib/auth/browser-session";
+import { readApplicationSession, notifyAuthSessionChanged, SESSION_EVENT, SESSION_STORAGE_KEY, subscribeOnline, onlineSnapshot, serverOnlineSnapshot, AccountDeactivatedError, DEACTIVATED_MESSAGE, type BrowserIdentity } from "@/lib/auth/browser-session";
 import type {
   AttendanceRecord,
   AttendanceStatus,
@@ -155,9 +155,9 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
             && previous.identity?.name === identity?.name && !previous.loading && !previous.error
             ? previous : { identity, loading: false, error: null });
         }
-      }).catch(() => {
+      }).catch((error: unknown) => {
         if (!disposed && !controller.signal.aborted) {
-          setState({ identity: null, loading: false, error: "Unable to verify your session. Reconnect or reload to try again." });
+          setState({ identity: null, loading: false, error: error instanceof AccountDeactivatedError ? DEACTIVATED_MESSAGE : "Unable to verify your session. Reconnect or reload to try again." });
         }
       }).finally(() => {
         if (request === controller) request = null;
@@ -258,8 +258,14 @@ function ScopedAppDataProvider({ children, identity, loading, authError }: {
     });
     if (response.status === 401 || response.status === 403 || response.status === 409) {
       const body = await response.clone().json().catch(() => null);
-      if (response.status === 401 || body?.code === "ACCOUNT_MISMATCH" || body?.code === "EMAIL_NOT_VERIFIED") {
-        window.dispatchEvent(new Event(SESSION_EVENT));
+      if (response.status === 401 || body?.code === "ACCOUNT_MISMATCH" || body?.code === "EMAIL_NOT_VERIFIED" || body?.code === "ACCOUNT_DEACTIVATED") {
+        if (body?.code === "ACCOUNT_DEACTIVATED") {
+          closingRef.current = true;
+          requestControllerRef.current?.abort();
+          notifyAuthSessionChanged();
+        } else {
+          window.dispatchEvent(new Event(SESSION_EVENT));
+        }
       }
     }
     if (signal?.aborted) throw new Error("Your account changed. Try again.");

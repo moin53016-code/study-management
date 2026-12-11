@@ -8,6 +8,11 @@ export interface BrowserIdentity {
   name: string;
 }
 
+export const DEACTIVATED_MESSAGE = "Your account has been deactivated by your administrator.";
+export class AccountDeactivatedError extends Error {
+  constructor() { super(DEACTIVATED_MESSAGE); this.name = "AccountDeactivatedError"; }
+}
+
 export const SESSION_EVENT = "study-management:session-changed";
 export const SESSION_STORAGE_KEY = "study-management:session-event";
 
@@ -24,7 +29,12 @@ export async function readApplicationSession(signal?: AbortSignal): Promise<Brow
   const response = await fetch("/api/session", {
     credentials: "same-origin", cache: "no-store", signal,
   });
-  if (response.status === 401 || response.status === 403) return null;
+  if (response.status === 403) {
+    const body = await response.json().catch(() => null);
+    if (body?.code === "ACCOUNT_DEACTIVATED") throw new AccountDeactivatedError();
+    return null;
+  }
+  if (response.status === 401) return null;
   if (!response.ok) throw new Error("Authentication service is unavailable. Please try again.");
   const value: unknown = await response.json();
   if (!value || typeof value !== "object") throw new Error("Invalid session response.");

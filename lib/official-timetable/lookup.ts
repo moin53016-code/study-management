@@ -12,3 +12,10 @@ export async function lookupOfficial(key:AcademicKey, date:string, semesterStart
  const slots=z.array(weeklySlotInputSchema).parse(chosen.slots).filter(s=>appliesToBatch(s.batchSection,key.batch));
  return {...chosen,slots};
 }
+
+/** Retrieve the exact previously linked version, scoped to the same academic cycle. */
+export async function lookupOfficialBaseline(key:AcademicKey,semesterStart:string,id:string){
+ const result=await getOfficialReaderDb().query<{slots:unknown}>("SELECT slots FROM master_timetable_versions WHERE id=$1 AND department=$2 AND course=$3 AND semester=$4 AND batch IN ($5,'Both') AND semester_start=$6::date",[id,key.department,key.course,key.semester,key.batch,semesterStart]);
+ if(!result.rows[0])return null;
+ return z.array(weeklySlotInputSchema).parse(result.rows[0].slots).filter(s=>appliesToBatch(s.batchSection,key.batch));
+}

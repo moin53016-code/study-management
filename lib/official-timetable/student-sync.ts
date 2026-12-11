@@ -46,7 +46,7 @@ export async function activatePendingOfficial(db:DbClient,userId:string){
  });
 }
 export async function syncOfficialSemester(db:DbClient,userId:string,semesterId:string){
- const row=(await db.query("SELECT * FROM semesters WHERE id=$1 AND user_id=$2 AND status='active'",[semesterId,userId])).rows[0];
+ const row=(await db.query("SELECT *, start_date::text AS start_date FROM semesters WHERE id=$1 AND user_id=$2 AND status='active'",[semesterId,userId])).rows[0];
  if(!row)return "waiting" as const;
  const key=academicKey.safeParse({department:row.department,course:row.course,semester:row.semester_number,batch:row.batch});
  if(!key.success)return "waiting" as const;
@@ -58,10 +58,10 @@ export async function syncOfficialSemester(db:DbClient,userId:string,semesterId:
   // An existing personal schedule must be reviewed, never silently replaced.
   return db.transaction(async tx=>{
    await tx.query("SELECT pg_advisory_xact_lock(hashtext($1))",[userId]);
-   const locked=(await tx.query("SELECT * FROM semesters WHERE id=$1 AND user_id=$2 AND status='active' FOR UPDATE",[semesterId,userId])).rows[0];
-   if(!locked||locked.official_master_id||locked.start_date!==row.start_date||locked.timezone!==row.timezone)return;
+   const locked=(await tx.query("SELECT *, start_date::text AS start_date FROM semesters WHERE id=$1 AND user_id=$2 AND status='active' FOR UPDATE",[semesterId,userId])).rows[0];
+   if(!locked||locked.official_master_id||locked.start_date!==row.start_date||locked.timezone!==row.timezone)return "waiting" as const;
    const current=academicKey.safeParse({department:locked.department,course:locked.course,semester:locked.semester_number,batch:locked.batch});
-   if(!current.success||JSON.stringify(current.data)!==JSON.stringify(key.data))return;
+   if(!current.success||JSON.stringify(current.data)!==JSON.stringify(key.data))return "waiting" as const;
    const existing=(await tx.query("SELECT EXISTS(SELECT 1 FROM timetable_versions WHERE semester_id=$1) OR EXISTS(SELECT 1 FROM dated_class_occurrences WHERE semester_id=$1) AS has_schedule",[semesterId])).rows[0];
    const effective=initialLinkEffectiveDate({today,tomorrow:addDaysToDateString(today,1),semesterStart:String(row.start_date),masterStart:master.semesterStart,masterEffective:master.effectiveFrom,hasSchedule:existing?.has_schedule!==false});
    if(!effective)return "conflict" as const;
@@ -71,8 +71,10 @@ export async function syncOfficialSemester(db:DbClient,userId:string,semesterId:
   });
  }
  return db.transaction(async tx=>{
- const locked=(await tx.query("SELECT official_master_id FROM semesters WHERE id=$1 AND user_id=$2 AND status='active' FOR UPDATE",[semesterId,userId])).rows[0];
- if(!locked||locked.official_master_id!==row.official_master_id)return;
+ const locked=(await tx.query("SELECT official_master_id,department,course,semester_number,batch,start_date::text AS start_date,timezone FROM semesters WHERE id=$1 AND user_id=$2 AND status='active' FOR UPDATE",[semesterId,userId])).rows[0];
+ if(!locked||locked.official_master_id!==row.official_master_id||locked.start_date!==row.start_date||locked.timezone!==row.timezone)return "waiting" as const;
+ const current=academicKey.safeParse({department:locked.department,course:locked.course,semester:locked.semester_number,batch:locked.batch});
+ if(!current.success||JSON.stringify(current.data)!==JSON.stringify(key.data))return "waiting" as const;
  const versions=await tx.query("SELECT label FROM timetable_versions WHERE semester_id=$1 ORDER BY effective_from DESC",[semesterId]);
  if(versions.rows.some(v=>!String(v.label).startsWith("Official ")))return "conflict" as const;
  // Never rewrite today or past occurrences during automatic updates.
@@ -83,6 +85,7 @@ export async function syncOfficialSemester(db:DbClient,userId:string,semesterId:
  const preview=await previewTimetableReconciliation(tx,userId,semesterId,effective);
  if(preview.markedAttendanceCount||preview.extraClassesCount)return "conflict" as const;
  await saveTimetableVersion(nested(tx),userId,{semesterId,effectiveFrom:effective,slots:master.slots,label:"Official "+master.id});
- await tx.query("UPDATE semesters SET official_master_id=$2 WHERE id=$1",[semesterId,master.id]);
+ await tx.query("UPDATE semesters SET official_master_id=$2 WHERE id=$1 AND user_id=$3",[semesterId,master.id,userId]);
+ return "updated" as const;
  });
 }

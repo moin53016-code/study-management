@@ -204,9 +204,9 @@ export default function LoginPage() {
 
   return (
     <div className="min-h-screen flex items-center justify-center bg-slate-50 px-4 py-10 dark:bg-slate-950">
-      <div className="w-full max-w-md space-y-5">
+      <div className="w-full max-w-md space-y-6">
 
-        <div className="text-center space-y-1.5">
+        <div className="text-center space-y-3">
           <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-xl bg-indigo-600 text-white font-bold text-base">
             SM
           </div>
@@ -215,28 +215,24 @@ export default function LoginPage() {
             Study Management
           </h1>
 
-          <p className="text-sm text-slate-500 dark:text-slate-400">
-            Sign in to view your timetable,
-            attendance, and semester history
-          </p>
         </div>
 
         <Card>
-          <CardHeader>
-            <CardTitle>
+          <CardHeader className="items-center text-center pb-4">
+            <CardTitle className="text-xl sm:text-2xl">
               {verifiedEmail
                 ? "Authentication successful"
                 : "Welcome back"}
             </CardTitle>
 
-            <CardDescription>
-              {verifiedEmail
-                ? "Your server-verified Neon Auth session is available."
-                : "Use your email and password to sign in."}
-            </CardDescription>
+            {verifiedEmail && (
+              <CardDescription>
+                Your server-verified Neon Auth session is available.
+              </CardDescription>
+            )}
           </CardHeader>
 
-          <CardContent className="space-y-4">
+          <CardContent className="space-y-5 px-5 pb-6 sm:px-6">
 
             {error && (
               <Alert variant="error">
@@ -280,7 +276,7 @@ export default function LoginPage() {
               <>
                 <form
                   onSubmit={handlePasswordLogin}
-                  className="space-y-3.5"
+                  className="space-y-4"
                 >
                   <div>
                     <FieldLabel htmlFor="login-email">
@@ -297,12 +293,12 @@ export default function LoginPage() {
                       onChange={(e) =>
                         setEmail(e.target.value)
                       }
-                      placeholder="student@college.edu"
+                      placeholder="Enter email address"
                     />
                   </div>
 
                   <div>
-                    <div className="flex items-center justify-between mb-1.5">
+                    <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
 
                       <FieldLabel
                         htmlFor="login-password"
@@ -329,7 +325,7 @@ export default function LoginPage() {
                       onChange={(e) =>
                         setPassword(e.target.value)
                       }
-                      placeholder="••••••••"
+                      placeholder="Enter Password"
                     />
                   </div>
 

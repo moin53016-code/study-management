@@ -4,6 +4,7 @@ import {createSemester,saveTimetableVersion,DomainError,previewTimetableReconcil
 import {getTodayDateString,addDaysToDateString} from "@/lib/dates/timezone";
 import {lookupOfficial} from "./lookup";
 import {academicKey,type AcademicKey} from "./academic";
+import {initialLinkEffectiveDate} from "./link-policy";
 function nested(tx:DbQueryable):DbClient{return {query:tx.query.bind(tx),transaction:fn=>fn(tx)};}
 type SemesterInput=Parameters<typeof createSemester>[2];
 type PendingRow={department:string;course:string;semester_number:number;batch:"A"|"B";timezone:string;weekly_off_days:number[];target_percent:number};
@@ -48,10 +49,25 @@ export async function syncOfficialSemester(db:DbClient,userId:string,semesterId:
  const row=(await db.query("SELECT * FROM semesters WHERE id=$1 AND user_id=$2 AND status='active'",[semesterId,userId])).rows[0];
  if(!row)return;
  const key=academicKey.safeParse({department:row.department,course:row.course,semester:row.semester_number,batch:row.batch});
- if(!key.success||!row.official_master_id)return;
+ if(!key.success)return;
  const today=getTodayDateString(String(row.timezone));
  const master=await lookupOfficial(key.data,today,String(row.start_date));
  if(!master||master.id===row.official_master_id||!master.slots.length)return;
+ if(!row.official_master_id){
+  // An existing personal schedule must be reviewed, never silently replaced.
+  return db.transaction(async tx=>{
+   await tx.query("SELECT pg_advisory_xact_lock(hashtext($1))",[userId]);
+   const locked=(await tx.query("SELECT * FROM semesters WHERE id=$1 AND user_id=$2 AND status='active' FOR UPDATE",[semesterId,userId])).rows[0];
+   if(!locked||locked.official_master_id||locked.start_date!==row.start_date||locked.timezone!==row.timezone)return;
+   const current=academicKey.safeParse({department:locked.department,course:locked.course,semester:locked.semester_number,batch:locked.batch});
+   if(!current.success||JSON.stringify(current.data)!==JSON.stringify(key.data))return;
+   const existing=(await tx.query("SELECT EXISTS(SELECT 1 FROM timetable_versions WHERE semester_id=$1) OR EXISTS(SELECT 1 FROM dated_class_occurrences WHERE semester_id=$1) AS has_schedule",[semesterId])).rows[0];
+   const effective=initialLinkEffectiveDate({today,tomorrow:addDaysToDateString(today,1),semesterStart:String(row.start_date),masterStart:master.semesterStart,masterEffective:master.effectiveFrom,hasSchedule:existing?.has_schedule!==false});
+   if(!effective)return;
+   await saveTimetableVersion(nested(tx),userId,{semesterId,effectiveFrom:effective,slots:master.slots,label:"Official "+master.id});
+   await tx.query("UPDATE semesters SET official_master_id=$2 WHERE id=$1 AND user_id=$3",[semesterId,master.id,userId]);
+  });
+ }
  await db.transaction(async tx=>{
  const locked=(await tx.query("SELECT official_master_id FROM semesters WHERE id=$1 AND user_id=$2 AND status='active' FOR UPDATE",[semesterId,userId])).rows[0];
  if(!locked||locked.official_master_id!==row.official_master_id)return;

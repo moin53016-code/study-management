@@ -7,9 +7,9 @@ import {academicKey} from "@/lib/official-timetable/academic";
 export const dynamic="force-dynamic";
 export async function GET(req:NextRequest){try{
  const auth=await requireAuthenticatedUser(req);
- const row=(await getDb().query("SELECT department,course,semester_number,batch FROM semesters WHERE user_id=$1 AND status='active' LIMIT 1",[auth.userId])).rows[0];
+ const row=(await getDb().query("SELECT department,course,semester_number,batch,official_master_id FROM semesters WHERE user_id=$1 AND status='active' LIMIT 1",[auth.userId])).rows[0];
  const key=row?academicKey.safeParse({department:row.department,course:row.course,semester:row.semester_number,batch:row.batch}):null;
- return NextResponse.json({needsAcademicDetails:!!row&&!key?.success},{headers:privateHeaders(auth.userId)});
+ return NextResponse.json({needsAcademicDetails:!!row&&!key?.success,officialLinked:!!row?.official_master_id},{headers:privateHeaders(auth.userId)});
  }catch(e){return handleApiError(e);}}
 export async function POST(req:NextRequest){try{
  const auth=await requireAuthenticatedUser(req);

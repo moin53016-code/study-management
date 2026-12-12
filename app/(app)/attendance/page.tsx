@@ -28,6 +28,7 @@ import {
 
 import {
   buildFutureLectures,
+  getAttendanceProgress,
 } from "@/features/attendance/analytics";
 
 export default function AttendancePage() {
@@ -110,6 +111,11 @@ export default function AttendancePage() {
       records,
       now,
     ]
+  );
+
+  const progressPoints = React.useMemo(
+    () => getAttendanceProgress(eligible, records, now),
+    [eligible, records, now]
   );
 
   // No active semester
@@ -216,6 +222,7 @@ export default function AttendancePage() {
         summary={summary}
         target={draft.preview}
         futureLectures={future}
+        progressPoints={progressPoints}
         detailed
       />
 

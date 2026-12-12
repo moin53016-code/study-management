@@ -638,7 +638,7 @@ export async function queueExtraClassOffline(
   ).toISOString();
 
   const tempOcc: DatedClassOccurrence = {
-    id: crypto.randomUUID(),
+    id: mutationId,
 
     userId: params.userId,
 
@@ -787,6 +787,15 @@ async function runSyncCycleInternal(
   // The account header prevents stale requests
   // from another account being accepted.
   if (pending.length) {
+    // Attach recovery evidence for legacy extra-class IDs; never guess a regular class.
+    const outgoing = await Promise.all(pending.map(async m=>{
+      const payload = {...m.payload};
+      if(typeof payload.occurrenceId==="string"){
+        const occ=await db.occurrences.get(payload.occurrenceId);
+        if(occ?.isExtra && occ.userId===userId) payload.extraRecovery={semesterId:occ.semesterId,subjectName:occ.subjectNameSnapshot,classDate:occ.classDate,startTime:occ.startTime,endTime:occ.endTime,classType:occ.classType,room:occ.room};
+      }
+      return {...m,payload};
+    }));
     const response = await fetch(
       "/api/sync",
       {
@@ -809,7 +818,7 @@ async function runSyncCycleInternal(
         body: JSON.stringify({
           deviceId,
 
-          mutations: pending.map(
+          mutations: outgoing.map(
             (m) => ({
               mutationId: m.mutationId,
 
@@ -988,7 +997,7 @@ async function runSyncCycleInternal(
       (await db.syncQueue.count()) > 0
     ) {
       return fail(
-        "Some changes remain pending. Your local edits are kept; retry sync."
+        result.errors.length ? `Some changes remain pending: ${result.errors[0].message}. Your local edits are kept.` : "More local changes are queued; sync will continue."
       );
     }
   }

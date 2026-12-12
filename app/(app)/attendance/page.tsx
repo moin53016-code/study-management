@@ -171,11 +171,6 @@ export default function AttendancePage() {
           Attendance &amp; Analytics
         </h1>
 
-        <p className="mt-1 text-sm text-slate-500">
-          Overall attendance uses Present /
-          (Present + Absent), not the average
-          of subject percentages.
-        </p>
       </div>
 
       {/* Offline Status */}
@@ -201,9 +196,7 @@ export default function AttendancePage() {
           variant="warning"
           title="Attendance estimates are incomplete"
         >
-          {summary.unmarkedEnded} ended classes
-          are still unmarked and are excluded
-          from projections.{" "}
+          {summary.unmarkedEnded} classes are unmarked.{" "}
 
           <Link
             href="/history?unmarked=1"

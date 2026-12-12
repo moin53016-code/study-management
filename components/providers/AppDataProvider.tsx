@@ -470,11 +470,26 @@ function ScopedAppDataProvider({ children, identity, loading, authError }: {
     return () => document.removeEventListener("visibilitychange", onVisible);
   }, [userId, syncNow]);
 
+  const syncRetryCount = React.useRef(0);
   React.useEffect(() => {
-    if (!userId || pendingCount === 0 || !isOnline) return;
-    const timer = window.setInterval(() => { void syncNow(); }, 15000);
-    return () => window.clearInterval(timer);
-  }, [userId, pendingCount, isOnline, syncNow]);
+    if (!userId || !isOnline) return;
+    if (syncState === "synced" && pendingCount === 0) {
+      syncRetryCount.current = 0;
+      return;
+    }
+    if (syncState === "syncing" || (pendingCount === 0 && syncState !== "sync_failed")) return;
+    // Retry automatically after transient network/server failures, including
+    // snapshot refresh failures after all mutations were acknowledged.
+    const delay = syncState === "sync_failed"
+      ? Math.min(60000, 3000 * 2 ** Math.min(syncRetryCount.current, 5))
+      : 1000;
+    const timer = window.setTimeout(() => {
+      if (document.visibilityState !== "visible" || closingRef.current) return;
+      syncRetryCount.current++;
+      void syncNow();
+    }, delay);
+    return () => window.clearTimeout(timer);
+  }, [userId, pendingCount, isOnline, syncState, syncNow]);
 
   // Refresh official schedules while the app remains open, without frequent polling.
   React.useEffect(() => {

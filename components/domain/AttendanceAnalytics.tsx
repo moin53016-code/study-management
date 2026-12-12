@@ -383,8 +383,10 @@ export function WeeklyAttendanceCard({
   present: number;
   total: number;
 }) {
+  const [selectedDate, setSelectedDate] = React.useState<string | null>(null);
+  const selected = days.find(day => day.date === selectedDate);
   return (
-    <Card>
+    <Card className="min-w-0">
       <CardHeader className="pb-1">
         <CardTitle className="text-xs font-medium uppercase tracking-wider">
           Weekly Attendance
@@ -409,9 +411,13 @@ export function WeeklyAttendanceCard({
           aria-label="Monday to Saturday attendance"
         >
           {days.map((day) => (
-            <div
+            <button
+              type="button"
               key={day.date}
-              className="min-w-0 text-center"
+              aria-pressed={selectedDate === day.date}
+              aria-label={`${day.label}: ${day.present} of ${day.total} classes, ${day.percentage === null ? "no attendance" : day.percentage + "%"}`}
+              onClick={() => setSelectedDate(day.date)}
+              className={`min-w-0 rounded-md px-0.5 py-1 text-center focus-visible:ring-2 focus-visible:ring-indigo-500 ${selectedDate === day.date ? "bg-indigo-100 dark:bg-indigo-950" : ""}`}
               title={`${day.label}: ${
                 day.percentage === null
                   ? "No marked classes"
@@ -442,9 +448,10 @@ export function WeeklyAttendanceCard({
               <p className="mt-1 text-[9px] text-slate-500 sm:text-[10px]">
                 {day.label}
               </p>
-            </div>
+            </button>
           ))}
         </div>
+        {selected && <div role="status" className="rounded-lg bg-slate-100 px-2 py-2 text-xs dark:bg-slate-800"><p className="font-semibold">{selected.label} · {selected.percentage === null ? "—" : selected.percentage + "%"}</p><p className="text-slate-500 dark:text-slate-400">{selected.present} / {selected.total} classes attended</p></div>}
       </CardContent>
     </Card>
   );
@@ -493,10 +500,10 @@ function RecoveryGraph({
   target: number;
   required: number | null;
 }) {
-  const width = 600;
-  const left = 40;
-  const right = 20;
-  const top = 15;
+  const width = 320;
+  const left = 36;
+  const right = 16;
+  const top = 16;
   const bottom = 150;
 
   const max = Math.max(
@@ -516,6 +523,8 @@ function RecoveryGraph({
     (n / 100) *
       (bottom - top);
 
+  const [selectedLecture, setSelectedLecture] = React.useState<number | null>(null);
+  const selected = Math.min(max, selectedLecture ?? (required ?? 0));
   const points = Array.from(
     { length: 61 },
     (_, i) => {
@@ -540,7 +549,7 @@ function RecoveryGraph({
       </p>
 
       <svg
-        viewBox="0 0 600 180"
+        viewBox="0 0 320 180"
         className="w-full text-slate-500 dark:text-slate-400"
         role="img"
         aria-label={`Projected attendance assuming all future lectures are present, target ${target}%`}
@@ -562,7 +571,7 @@ function RecoveryGraph({
               y={y(n) + 4}
               textAnchor="end"
               fill="currentColor"
-              fontSize="12"
+              fontSize="10"
             >
               {n}%
             </text>
@@ -609,6 +618,7 @@ function RecoveryGraph({
             />
           )}
 
+        <circle cx={x(selected)} cy={y(projectedAttendance(present, absent, selected) ?? 0)} r="4" fill="#818cf8" stroke="currentColor" strokeWidth="1"/>
         {Array.from(
           { length: 5 },
           (_, i) => {
@@ -644,15 +654,16 @@ function RecoveryGraph({
         </span>
       </div>
 
-      <p className="text-center text-[11px] text-slate-500">
-        Future consecutive attended lectures
-      </p>
+      <label className="block text-xs text-slate-500">Future attended lectures: {selected}<input aria-label="Future attended lectures" type="range" min={0} max={max} value={selected} onChange={e=>setSelectedLecture(Number(e.target.value))} className="block w-full accent-indigo-500"/></label>
+      <p role="status" className="text-sm font-semibold">Projected: {(projectedAttendance(present,absent,selected) ?? 0).toFixed(1)}%</p>
     </div>
   );
 }
 
 function AttendanceProgressGraph({ points, target }: { points: AttendanceProgressPoint[]; target: number }) {
-  const left = 42, right = 576, top = 20, bottom = 155;
+  const left = 36, right = 304, top = 16, bottom = 150;
+  const [selectedDate,setSelectedDate] = React.useState<string | null>(null);
+  const selected = points.find(p=>p.date===selectedDate);
   const y = (value: number) => bottom - (value / 100) * (bottom - top);
   const first = points[0];
   const last = points[points.length - 1];
@@ -671,20 +682,22 @@ function AttendanceProgressGraph({ points, target }: { points: AttendanceProgres
         <span className="text-lg font-semibold text-indigo-600 dark:text-indigo-400">{last ? last.percentage.toFixed(1) + "%" : "—"}</span>
       </div>
       {!last ? <p className="rounded-lg border border-slate-200 py-8 text-center text-xs text-slate-500 dark:border-slate-800">Mark attendance to see your progress.</p> : (
-        <svg viewBox="0 0 600 190" className="w-full text-slate-500 dark:text-slate-400" role="img" aria-label={`Actual attendance progress, current ${last.percentage.toFixed(1)}%, target ${target}%`}>
+        <svg viewBox="0 0 320 180" className="w-full text-slate-500 dark:text-slate-400" role="img" aria-label={`Actual attendance progress, current ${last.percentage.toFixed(1)}%, target ${target}%`}>
           {[0, 25, 50, 75, 100].map(n => (
             <g key={n}>
               <line x1={left} x2={right} y1={y(n)} y2={y(n)} stroke="currentColor" strokeOpacity="0.2" strokeDasharray="4 4" />
-              <text x={left - 6} y={y(n) + 4} textAnchor="end" fontSize="12" fill="currentColor">{n}%</text>
+              <text x={left - 6} y={y(n) + 4} textAnchor="end" fontSize="10" fill="currentColor">{n}%</text>
             </g>
           ))}
           {points.length > 1 && <polygon points={`${x(first.date)},${bottom} ${line} ${x(last.date)},${bottom}`} fill="#818cf8" opacity="0.10" />}
           <line x1={left} x2={right} y1={y(target)} y2={y(target)} stroke="#10b981" strokeWidth="1.5" strokeDasharray="6 4" />
           <polyline points={line} fill="none" stroke="#818cf8" strokeWidth="3" strokeLinejoin="round" />
-          {points.map((point, i) => <circle key={point.date} cx={x(point.date)} cy={y(point.percentage)} r={i === points.length - 1 ? 4.5 : 2} fill="#818cf8"><title>{point.date}: {point.percentage.toFixed(1)}% ({point.present}/{point.present + point.absent})</title></circle>)}
-          {tickIndexes.map(i => <text key={points[i].date} x={x(points[i].date)} y="176" textAnchor={i === 0 && points.length > 1 ? "start" : i === points.length - 1 && points.length > 1 ? "end" : "middle"} fontSize="11" fill="currentColor">{new Date(points[i].date + "T00:00:00Z").toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" })}</text>)}
+          {points.map((point, i) => <circle key={point.date} cx={x(point.date)} cy={y(point.percentage)} r={point.date === selectedDate || i === points.length - 1 ? 4 : 2} fill="#818cf8"><title>{point.date}: {point.percentage.toFixed(1)}% ({point.present}/{point.present + point.absent})</title></circle>)}
+          {tickIndexes.map(i => <text key={points[i].date} x={x(points[i].date)} y="168" textAnchor={i === 0 && points.length > 1 ? "start" : i === points.length - 1 && points.length > 1 ? "end" : "middle"} fontSize="9" fill="currentColor">{new Date(points[i].date + "T00:00:00Z").toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" })}</text>)}
         </svg>
       )}
+      {last && <label className="block text-xs text-slate-500">Attendance date<input type="range" aria-label="Attendance date" min={0} max={Math.max(0,points.length-1)} value={selected ? points.indexOf(selected) : points.length-1} onChange={e=>setSelectedDate(points[Number(e.target.value)]?.date ?? null)} className="block w-full accent-indigo-500"/></label>}
+      {last && <p role="status" className="text-xs font-medium">{formatReadableDate((selected ?? last).date)} · {(selected ?? last).present}/{(selected ?? last).present+(selected ?? last).absent} classes · {(selected ?? last).percentage.toFixed(1)}%</p>}
       <div className="flex flex-wrap justify-center gap-4 text-[11px] text-slate-500">
         <span><span className="mr-1 inline-block h-2 w-2 rounded-full bg-indigo-400" />Actual attendance</span>
         <span><span className="mr-1 inline-block h-2 w-2 rounded-full bg-emerald-500" />Target {target}%</span>
@@ -930,238 +943,29 @@ export function AttendanceAnalytics({
             </div>
           )}
 
-        <p className="text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
-          Recovery assumes every forecast lecture
-          is attended, with no changes to past
-          marks. Unmarked and cancelled classes
-          are excluded from the current percentage.
-          Teaching days use saved timetable
-          versions, weekly offs and confirmed
-          holidays. A partial teaching day counts
-          as one day. The semester has no planned
-          end date in this app; all future dates
-          are estimates and may extend beyond the
-          actual semester.
-        </p>
+        <p className="text-[11px] text-slate-500">Estimates assume all future classes are attended.</p>
       </CardContent>
     </Card>
   );
 }
 
-export function SubjectHealthCard({
-  subjects,
-  target,
-  detailed = false,
-  futureLectures = [],
-}: {
+export function SubjectHealthCard({ subjects, detailed = false }: {
   subjects: SubjectAttendanceStats[];
-  target: number;
+  target?: number;
   detailed?: boolean;
   futureLectures?: FutureLecture[];
 }) {
-  const sorted = [...subjects].sort(
-    (a, b) =>
-      (
-        a.totalMarked
-          ? a.present / a.totalMarked
-          : 2
-      ) -
-        (
-          b.totalMarked
-            ? b.present / b.totalMarked
-            : 2
-        ) ||
-      a.subjectName.localeCompare(
-        b.subjectName
-      )
-  );
-
-  return (
-    <Card>
-      <CardHeader>
-        <div className="flex items-center justify-between gap-2">
-          <CardTitle>
-            Subject Health
-          </CardTitle>
-
-          <span className="text-xs text-slate-500">
-            Target: {target}%
-          </span>
-        </div>
-      </CardHeader>
-
-      <CardContent className="space-y-3">
-        {!sorted.length && (
-          <p className="text-xs text-slate-500">
-            No subjects scheduled yet.
-          </p>
-        )}
-
-        <div
-          className={
-            detailed
-              ? "grid gap-3 md:grid-cols-2"
-              : "space-y-3"
-          }
-        >
-          {sorted.map((subject) => {
-            const p = subject.projection;
-            const pct = p.percentage;
-
-            const achieved =
-              p.status === "met";
-
-            const exact = subject.totalMarked
-              ? (100 * subject.present) /
-                subject.totalMarked
-              : 0;
-
-            const plan = detailed
-              ? estimateRecovery(
-                  p.requiredFutureClasses,
-                  futureLectures.filter(
-                    (l) =>
-                      l.subjectId ===
-                      subject.subjectId
-                  )
-                )
-              : null;
-
-            return (
-              <div
-                key={subject.subjectId}
-                className="space-y-2 rounded-lg border border-slate-200 p-3 dark:border-slate-800"
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <div className="flex min-w-0 items-center gap-2">
-                    <span
-                      className="h-2.5 w-2.5 shrink-0 rounded-full"
-                      style={{
-                        backgroundColor:
-                          subject.color,
-                      }}
-                    />
-
-                    <p className="min-w-0 break-words text-sm font-semibold">
-                      {subject.subjectName}
-                    </p>
-                  </div>
-
-                  <span
-                    className={`shrink-0 text-sm font-bold ${
-                      pct === null
-                        ? "text-slate-500"
-                        : achieved
-                        ? "text-emerald-600 dark:text-emerald-400"
-                        : "text-red-600 dark:text-red-400"
-                    }`}
-                  >
-                    {pct === null
-                      ? "—"
-                      : `${pct}%`}
-                  </span>
-                </div>
-
-                <div
-                  className="relative h-1.5 rounded-full bg-slate-200 dark:bg-slate-800"
-                  role={
-                    pct === null
-                      ? undefined
-                      : "progressbar"
-                  }
-                  aria-label={`${subject.subjectName} attendance`}
-                  aria-valuemin={
-                    pct === null
-                      ? undefined
-                      : 0
-                  }
-                  aria-valuemax={
-                    pct === null
-                      ? undefined
-                      : 100
-                  }
-                  aria-valuenow={
-                    pct === null
-                      ? undefined
-                      : exact
-                  }
-                >
-                  <div
-                    className={`h-full rounded-full ${
-                      achieved
-                        ? "bg-emerald-500"
-                        : "bg-red-500"
-                    }`}
-                    style={{
-                      width: `${exact}%`,
-                    }}
-                  />
-
-                  <span
-                    className="absolute -top-0.5 h-2.5 w-px bg-slate-600 dark:bg-slate-300"
-                    style={{
-                      left: `calc(${target}% - 1px)`,
-                    }}
-                    title={`Target ${target}%`}
-                  />
-                </div>
-
-                <div className="flex flex-wrap items-center justify-between gap-1 text-[11px]">
-                  <span className="text-slate-500">
-                    {subject.present} /{" "}
-                    {subject.totalMarked} Classes
-                  </span>
-
-                  <span
-                    className={
-                      pct === null
-                        ? "text-slate-500"
-                        : achieved
-                        ? "text-emerald-600 dark:text-emerald-400"
-                        : "text-amber-600 dark:text-amber-400"
-                    }
-                  >
-                    {pct === null
-                      ? "No records"
-                      : achieved
-                      ? `${p.allowedMissedClasses ?? 0} safe to miss`
-                      : p.requiredFutureClasses === null
-                      ? "Not recoverable"
-                      : `+${p.requiredFutureClasses} lectures needed`}
-                  </span>
-                </div>
-
-                {detailed && (
-                  <>
-                    <p className="text-xs text-slate-500">
-                      {p.message}
-                    </p>
-
-                    {plan?.estimatedDate && (
-                      <p className="text-xs text-slate-500">
-                        Estimated: {plan.collegeDays}{" "}
-                        subject teaching days ·{" "}
-                        {formatReadableDate(
-                          plan.estimatedDate
-                        )}
-                      </p>
-                    )}
-                  </>
-                )}
-              </div>
-            );
-          })}
-        </div>
-
-        {!detailed && (
-          <Link
-            href="/attendance"
-            className="block rounded-lg border border-slate-200 p-2 text-center text-xs font-medium hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800"
-          >
-            View Target Calculator
-          </Link>
-        )}
-      </CardContent>
-    </Card>
-  );
+  const sorted = [...subjects].sort((a,b)=>a.subjectName.localeCompare(b.subjectName));
+  return <Card className="min-w-0">
+    <CardHeader><CardTitle>Subject Health</CardTitle></CardHeader>
+    <CardContent>
+      {!sorted.length && <p className="text-xs text-slate-500">No subjects scheduled yet.</p>}
+      <div className={detailed ? "grid gap-2 md:grid-cols-2" : "space-y-2"}>
+        {sorted.map(subject => <div key={subject.subjectId} className="flex min-w-0 items-center justify-between gap-3 rounded-lg border border-slate-200 p-3 dark:border-slate-800">
+          <div className="flex min-w-0 items-center gap-2"><span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{backgroundColor:subject.color}}/><span className="min-w-0 break-words text-sm font-semibold">{subject.subjectName}</span></div>
+          <span className="shrink-0 text-xs font-medium tabular-nums text-slate-600 dark:text-slate-300">{subject.present} / {subject.totalMarked} classes</span>
+        </div>)}
+      </div>
+    </CardContent>
+  </Card>;
 }

@@ -540,7 +540,7 @@ export default function SchedulePage() {
           <Button
             type="button"
             size="sm"
-            disabled={busy || editing || readOnly}
+            disabled={busy || editing}
             onClick={() => {
               setActionError(null);
               setExtraOpen(true);

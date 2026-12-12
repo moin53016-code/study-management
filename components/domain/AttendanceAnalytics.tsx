@@ -385,24 +385,28 @@ export function WeeklyAttendanceCard({
 }) {
   const [selectedDate, setSelectedDate] = React.useState<string | null>(null);
   const selected = days.find(day => day.date === selectedDate);
+  const shownPercentage = selected ? selected.percentage : percentage;
   return (
     <Card className="min-w-0">
       <CardHeader className="pb-1">
+        <div className="flex min-w-0 flex-wrap items-center justify-between gap-1">
         <CardTitle className="text-xs font-medium uppercase tracking-wider">
           Weekly Attendance
         </CardTitle>
+        {selected && <button type="button" onClick={() => setSelectedDate(null)} className="rounded px-1 py-0.5 text-[10px] font-medium text-indigo-600 dark:text-indigo-400" aria-label="Show full week">↶ Week</button>}
+        </div>
       </CardHeader>
 
       <CardContent className="space-y-2">
-        <div className="flex flex-wrap items-baseline justify-between gap-1">
+        <div role="status" className="flex flex-wrap items-baseline justify-between gap-1">
           <p className="text-2xl font-bold text-indigo-600 dark:text-indigo-400">
-            {percentage === null
+            {shownPercentage === null
               ? "—"
-              : `${percentage}%`}
+              : `${shownPercentage}%`}
           </p>
 
           <p className="text-[11px] text-slate-500">
-            {present}/{total} classes
+            {selected ? selected.present : present}/{selected ? selected.total : total} classes
           </p>
         </div>
 
@@ -416,7 +420,7 @@ export function WeeklyAttendanceCard({
               key={day.date}
               aria-pressed={selectedDate === day.date}
               aria-label={`${day.label}: ${day.present} of ${day.total} classes, ${day.percentage === null ? "no attendance" : day.percentage + "%"}`}
-              onClick={() => setSelectedDate(day.date)}
+              onClick={() => setSelectedDate(previous => previous === day.date ? null : day.date)}
               className={`min-w-0 rounded-md px-0.5 py-1 text-center focus-visible:ring-2 focus-visible:ring-indigo-500 ${selectedDate === day.date ? "bg-indigo-100 dark:bg-indigo-950" : ""}`}
               title={`${day.label}: ${
                 day.percentage === null
@@ -445,13 +449,12 @@ export function WeeklyAttendanceCard({
                 />
               </div>
 
-              <p className="mt-1 text-[9px] text-slate-500 sm:text-[10px]">
+              <p className={`mt-1 text-[9px] sm:text-[10px] ${selectedDate === day.date ? "font-bold text-indigo-600 dark:text-indigo-300" : "text-slate-500"}`}>
                 {day.label}
               </p>
             </button>
           ))}
         </div>
-        {selected && <div role="status" className="rounded-lg bg-slate-100 px-2 py-2 text-xs dark:bg-slate-800"><p className="font-semibold">{selected.label} · {selected.percentage === null ? "—" : selected.percentage + "%"}</p><p className="text-slate-500 dark:text-slate-400">{selected.present} / {selected.total} classes attended</p></div>}
       </CardContent>
     </Card>
   );

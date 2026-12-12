@@ -466,7 +466,7 @@ export default function TimetablePage() {
   const mobileSlots = getDaySlots(selectedDay);
 
   return (
-    <div className="space-y-5">
+    <div className="min-w-0 w-full max-w-full space-y-5">
       {/* Page heading */}
 
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -497,7 +497,7 @@ export default function TimetablePage() {
       {/* Version selector */}
 
       {timetableVersions.length > 0 && (
-        <div className="flex flex-wrap items-center gap-2 text-sm">
+        <div className="flex min-w-0 max-w-full flex-col items-start gap-2 text-sm sm:flex-row sm:items-center">
           <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500">
             <Layers className="h-3.5 w-3.5" />
             Timetable Version:
@@ -509,7 +509,7 @@ export default function TimetablePage() {
             onChange={(event) =>
               setSelectedVersionId(event.target.value)
             }
-            className="w-auto h-9 text-xs"
+            className="h-9 w-full min-w-0 max-w-full truncate text-xs sm:w-auto sm:flex-1"
           >
             {timetableVersions.map((version) => (
               <option
@@ -519,7 +519,7 @@ export default function TimetablePage() {
                 v{version.versionNumber} · Effective{" "}
                 {formatReadableDate(version.effectiveFrom)}
                 {" "}
-                ({version.label})
+                ({version.label.startsWith("Official ") ? "Official timetable" : version.label})
               </option>
             ))}
           </SelectInput>
@@ -546,7 +546,7 @@ export default function TimetablePage() {
         <>
           {/* Mobile timetable: Monday-Saturday */}
 
-          <div className="md:hidden space-y-3">
+          <div className="min-w-0 w-full space-y-3 md:hidden">
             <div
               className="grid grid-cols-6 gap-1"
               role="tablist"

@@ -56,8 +56,7 @@ const PAGE_SIZE = 25;
 type HistoryFilter =
   | "ALL"
   | "present"
-  | "absent"
-  | "cancelled";
+  | "absent";
 
 export default function HistoryPage() {
   return (
@@ -102,6 +101,7 @@ function HistoryContent({
     occurrences,
     attendanceRecords,
     markAttendanceAction,
+    cancelOrRestoreAction,
   } = useAppData();
 
   const timeFmt = profile?.timeFormat ?? "12h";
@@ -120,6 +120,11 @@ function HistoryContent({
 
   const [stateFilter, setStateFilter] =
     React.useState<HistoryFilter>("ALL");
+
+  const [historyTab, setHistoryTab] = React.useState<"attendance" | "cancelled">("attendance");
+  const [restoreError, setRestoreError] = React.useState<string | null>(null);
+  const [restoring, setRestoring] = React.useState(false);
+  const restoreInFlight = React.useRef(false);
 
   const [page, setPage] =
     React.useState(1);
@@ -204,11 +209,9 @@ function HistoryContent({
         return lifecycle === "ended_unmarked";
       }
 
-      return (
-        lifecycle === "present" ||
-        lifecycle === "absent" ||
-        lifecycle === "cancelled"
-      );
+      return historyTab === "cancelled"
+        ? lifecycle === "cancelled"
+        : lifecycle === "present" || lifecycle === "absent";
     });
   }, [
     occurrences,
@@ -216,6 +219,7 @@ function HistoryContent({
     attMap,
     now,
     pendingOnly,
+    historyTab,
   ]);
 
   // Subject filter contains only subjects
@@ -322,6 +326,15 @@ function HistoryContent({
 
   const isArchived =
     selectedSemester?.status === "archived";
+
+  async function restoreCancelled(occ: DatedClassOccurrence) {
+    if (restoreInFlight.current || isArchived || occ.status !== "cancelled") return;
+    if (!window.confirm("Restore this class to your daily schedule?")) return;
+    restoreInFlight.current = true; setRestoring(true); setRestoreError(null);
+    try { await cancelOrRestoreAction({occurrenceId:occ.id,action:"restore"}); }
+    catch(error) {setRestoreError(error instanceof Error ? error.message : "Unable to restore class.");}
+    finally {restoreInFlight.current=false;setRestoring(false);}
+  }
 
   function openEditDialog(
     occurrence: DatedClassOccurrence
@@ -430,6 +443,9 @@ function HistoryContent({
         </p>
       </div>
 
+      {!pendingOnly && <div role="group" aria-label="History category" className="grid grid-cols-2 gap-2 rounded-xl border border-slate-200 bg-slate-100 p-1 dark:border-slate-800 dark:bg-slate-900">{([{id:"attendance",label:"Present / Absent"},{id:"cancelled",label:"Cancelled Classes"}] as const).map(tab=><button key={tab.id} type="button" aria-pressed={historyTab===tab.id} onClick={()=>{setHistoryTab(tab.id);setStateFilter("ALL");setSubjectFilter("ALL");setPage(1);setRestoreError(null);}} className={"min-w-0 rounded-lg px-2 py-2.5 text-sm font-medium transition-colors "+(historyTab===tab.id?"bg-indigo-600 text-white":"text-slate-600 hover:bg-white dark:text-slate-300 dark:hover:bg-slate-800")}>{tab.label}</button>)}</div>}
+      {restoreError && <Alert variant="error">{restoreError}</Alert>}
+
       {/* Archived semester notice */}
 
       {isArchived && (
@@ -449,7 +465,7 @@ function HistoryContent({
       <Card>
         <CardContent
           className={`pt-4 grid gap-3 sm:grid-cols-2 ${
-            pendingOnly
+            pendingOnly || historyTab === "cancelled"
               ? "lg:grid-cols-4"
               : "lg:grid-cols-5"
           }`}
@@ -520,7 +536,7 @@ function HistoryContent({
             </SelectInput>
           </div>
 
-          {!pendingOnly && (
+          {!pendingOnly && historyTab === "attendance" && (
             <div>
               <FieldLabel htmlFor="hist-state">
                 Status / Filter
@@ -549,9 +565,7 @@ function HistoryContent({
                   Absent
                 </option>
 
-                <option value="cancelled">
-                  Cancelled
-                </option>
+
               </SelectInput>
             </div>
           )}
@@ -617,7 +631,7 @@ function HistoryContent({
                 {pendingOnly
                   ? "No pending attendance"
                   : historyOccurrences.length === 0
-                    ? "No attendance history yet"
+                    ? historyTab === "cancelled" ? "No cancelled classes" : "No attendance history yet"
                     : "No matching records"}
               </p>
 
@@ -625,7 +639,7 @@ function HistoryContent({
                 {pendingOnly
                   ? "There are no ended, unmarked classes matching your filters."
                   : historyOccurrences.length === 0
-                    ? "Classes will appear here after you mark them Present or Absent, or cancel them."
+                    ? historyTab === "cancelled" ? "Cancelled classes will appear here." : "Classes will appear here after you mark them Present or Absent."
                     : "Try changing your subject, status or date filters."}
               </p>
             </div>
@@ -652,7 +666,7 @@ function HistoryContent({
                     </th>
 
                     <th className="px-4 py-3 font-medium text-right">
-                      Edit
+                      {historyTab === "cancelled" && !pendingOnly ? "Restore" : "Edit"}
                     </th>
                   </tr>
                 </thead>
@@ -724,7 +738,9 @@ function HistoryContent({
 
                         <td className="px-4 py-3 text-right">
 
-                          {eligible.allowed ? (
+                          {lifecycle === "cancelled" && !isArchived ? (
+                            <Button size="sm" variant="outline" disabled={restoring} aria-label={`Restore ${occ.subjectNameSnapshot} on ${occ.classDate}`} onClick={()=>void restoreCancelled(occ)}><RotateCcw className="h-3.5 w-3.5" />Restore</Button>
+                          ) : eligible.allowed ? (
                             <Button
                               size="sm"
                               variant="ghost"

@@ -389,11 +389,13 @@ export function WeeklyAttendanceCard({
   return (
     <Card className="min-w-0">
       <CardHeader className="pb-1">
-        <div className="flex min-w-0 flex-wrap items-center justify-between gap-1">
-        <CardTitle className="text-xs font-medium uppercase tracking-wider">
-          Weekly Attendance
-        </CardTitle>
-        {selected && <button type="button" onClick={() => setSelectedDate(null)} className="rounded px-1 py-0.5 text-[10px] font-medium text-indigo-600 dark:text-indigo-400" aria-label="Show full week">↶ Week</button>}
+        <div className="flex min-w-0 items-start justify-between gap-1">
+          <CardTitle className="min-w-0 text-xs font-medium uppercase tracking-wider">
+            Weekly Attendance
+          </CardTitle>
+          <button type="button" onClick={() => setSelectedDate(null)} disabled={!selected} className={`shrink-0 rounded p-1 text-indigo-600 focus-visible:ring-2 focus-visible:ring-indigo-500 dark:text-indigo-400 ${selected ? "" : "invisible"}`} aria-label="Show full week" title="Show full week">
+            <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
         </div>
       </CardHeader>
 

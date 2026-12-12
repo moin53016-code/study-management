@@ -186,7 +186,8 @@ export default function SchedulePage() {
           (occ) =>
             occ.semesterId === activeSemesterId &&
             occ.classDate === selectedDate &&
-            !occ.deletedAt
+            !occ.deletedAt &&
+            occ.status !== "cancelled"
         )
         .sort((a, b) =>
           a.startTime.localeCompare(b.startTime)
@@ -218,6 +219,7 @@ export default function SchedulePage() {
   const dateLocked = dayOccurrences.length > 0 && dayOccurrences.every(occ => occ.status !== "scheduled" || (canMarkAttendance(occ, now).allowed && (attMap.get(occ.id) ?? "unmarked") !== "unmarked"));
   const editing = editingDate === selectedDate;
   const readOnly = dateLocked && !editing;
+  const visibleDayOccurrences = editing ? dayOccurrences.filter(occ => draft[occ.id]?.status !== "cancelled") : dayOccurrences;
   React.useEffect(() => { if (dateLocked) dismissUndo(); }, [dateLocked, dismissUndo]); // Clear the last quick undo when the day is completed.
 
   const dayExclusion = activeSemester
@@ -389,19 +391,6 @@ export default function SchedulePage() {
       setCancelTarget(null);
       setCancelReason("");
     }
-  }
-
-  async function restoreClass(
-    occurrence: DatedClassOccurrence
-  ) {
-    if (readOnly) return;
-    if (editing) { setDraft(previous => ({ ...previous, [occurrence.id]: { status: attMap.get(occurrence.id) ?? "unmarked" } })); return; }
-    await runAction(() =>
-      cancelOrRestoreAction({
-        occurrenceId: occurrence.id,
-        action: "restore",
-      })
-    );
   }
 
   async function saveEdits() {
@@ -614,7 +603,7 @@ export default function SchedulePage() {
         </CardHeader>
 
         <CardContent className="pt-4 space-y-3">
-          {dayOccurrences.length === 0 ? (
+          {visibleDayOccurrences.length === 0 ? (
             <div className="py-8 text-center space-y-2.5">
               {dayExclusion.excluded ? (
                 <>
@@ -675,7 +664,7 @@ export default function SchedulePage() {
                   </Alert>
                 )}
 
-              {dayOccurrences.map((occ) => {
+              {visibleDayOccurrences.map((occ) => {
                 const change = editing ? draft[occ.id] : undefined;
                 const currentAtt = change && change.status !== "cancelled" ? change.status : attMap.get(occ.id) ?? "unmarked";
                 const displayedOcc = change ? { ...occ, status: (change.status === "cancelled" ? "cancelled" : "scheduled") as DatedClassOccurrence["status"] } : occ;
@@ -754,12 +743,7 @@ export default function SchedulePage() {
                             </p>
                           )}
 
-                        {occ.status === "cancelled" &&
-                          occ.cancelReason && (
-                            <p className="text-[11px] text-slate-500">
-                              Reason: {occ.cancelReason}
-                            </p>
-                          )}
+
                       </div>
                       <div className="ml-auto shrink-0 self-center whitespace-nowrap"><LifecycleBadge lifecycle={lifecycle} /></div>
                     </div>
@@ -845,20 +829,7 @@ export default function SchedulePage() {
                         </>
                       )}
 
-                      {displayedOcc.status === "cancelled" && (
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="outline"
-                          disabled={busy}
-                          onClick={() =>
-                            void restoreClass(occ)
-                          }
-                        >
-                          <RotateCcw className="h-3.5 w-3.5" />
-                          Restore Class
-                        </Button>
-                      )}
+
                     </div>}
                   </div>
                 );
@@ -961,7 +932,7 @@ export default function SchedulePage() {
               ? formatReadableDate(cancelTarget.classDate)
               : ""}
             ? Cancelled classes are excluded from attendance
-            totals and can be restored.
+            totals and can be restored from History → Cancelled classes.
           </DialogDescription>
 
           <div className="mt-3 space-y-3">

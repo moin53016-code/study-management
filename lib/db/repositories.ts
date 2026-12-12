@@ -1282,6 +1282,7 @@ export async function addExtraClass(
   userId: string,
   input: {
     semesterId: string;
+    occurrenceId?: string;
     subjectName: string;
     classDate: string;
     startTime: string;
@@ -1347,8 +1348,8 @@ export async function addExtraClass(
       `INSERT INTO dated_class_occurrences (
          user_id, semester_id, subject_id, subject_name_snapshot,
          class_date, start_time, end_time, starts_at_utc, ends_at_utc,
-         room, class_type, color, is_extra, overrides_holiday, status
-       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,TRUE,$13,'scheduled')
+         room, class_type, color, is_extra, overrides_holiday, status, id
+       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,TRUE,$13,'scheduled',COALESCE($14::uuid,gen_random_uuid()))
        RETURNING *`,
       [
         userId,
@@ -1364,6 +1365,7 @@ export async function addExtraClass(
         input.classType,
         subject.color,
         exclusion.excluded,
+        input.occurrenceId ?? null,
       ]
     );
     return mapOccurrenceRow(ins.rows[0]);
